@@ -110,8 +110,15 @@ public sealed class ExecutionTests : IDisposable
     {
         var windows = OperatingSystem.IsWindows();
         var file = windows ? Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe") : "/bin/sleep";
-        if (!windows && Directory.ResolveLinkTarget("/bin", true) is { } bin)
-            file = Path.Combine(bin.FullName, "sleep");
+        if (OperatingSystem.IsLinux())
+        {
+            // Ubuntu can provide sleep as a symlink to a multicall binary.
+            // Stage its bytes as a regular product and preserve the dispatch name.
+            var staged = Path.Combine(root, "sleep");
+            File.Copy(file, staged);
+            File.SetUnixFileMode(staged, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+            file = staged;
+        }
         var name = Path.GetFileName(file);
         using var stream = File.OpenRead(file);
         var product = new Product(name, name, Convert.ToHexString(await SHA256.HashDataAsync(stream)));
