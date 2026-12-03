@@ -1,0 +1,365 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "gua-qa.json v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "minLength": 1
+    },
+    "schemaVersion": { "const": 1 },
+    "productRoot": {
+      "type": "string",
+      "minLength": 1
+    },
+    "stateDirectory": {
+      "type": "string",
+      "minLength": 1
+    },
+    "cloud": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "origin": {
+          "type": "string",
+          "pattern": "^https://[^/]+/?$"
+        },
+        "project": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,128}$"
+        },
+        "runnerId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,128}$"
+        }
+      },
+      "required": [ "origin", "project", "runnerId" ]
+    },
+    "profiles": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 32,
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]{1,128}$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/profile"
+      }
+    }
+  },
+  "required": [ "schemaVersion", "productRoot", "stateDirectory", "profiles" ],
+  "if": { "not": { "required": ["cloud"] } },
+  "then": {
+    "properties": {
+      "profiles": { "additionalProperties": { "properties": { "output": { "const": "local" } } } }
+    }
+  },
+  "$defs": {
+    "profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/source"
+        },
+        "test": {
+          "$ref": "#/$defs/test"
+        },
+        "deviceId": {
+          "type": "string",
+          "format": "uuid",
+          "not": { "const": "00000000-0000-0000-0000-000000000000" }
+        },
+        "ios": {
+          "$ref": "#/$defs/ios"
+        },
+        "timeoutSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400,
+          "default": 300
+        },
+        "allowGitHubSource": {
+          "type": "boolean",
+          "default": false
+        },
+        "gameArguments": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "output": {
+          "enum": [ "local", "cloud" ],
+          "default": "local"
+        }
+      },
+      "required": [ "source", "test" ],
+      "oneOf": [
+        {
+          "required": [ "deviceId" ]
+        },
+        {
+          "required": [ "ios" ]
+        }
+      ],
+      "allOf": [
+        {
+          "if": {
+            "required": [ "ios" ]
+          },
+          "then": {
+            "not": {
+              "required": [ "gameArguments" ]
+            },
+            "properties": {
+              "test": {
+                "properties": {
+                  "type": {
+                    "enum": [ "ui", "visual", "playtest" ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [ "output" ],
+            "properties": {
+              "output": { "const": "cloud" }
+            }
+          },
+          "then": {
+            "properties": {
+              "test": {
+                "properties": {
+                  "type": {
+                    "enum": [ "ui", "visual", "playtest" ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [ "allowGitHubSource" ],
+            "properties": {
+              "allowGitHubSource": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "source": {
+                "properties": {
+                  "provider": {
+                    "enum": [ "godot", "unity", "custom" ]
+                  },
+                  "repository": {
+                    "pattern": "^https://github\\.com/"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "ios": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,47}$"
+        },
+        "bundleId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+$"
+        },
+        "mode": {
+          "enum": [ "launch", "attach" ],
+          "default": "launch"
+        }
+      },
+      "required": [ "name", "bundleId" ]
+    },
+    "test": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": { "const": "process" }
+          },
+          "required": [ "type" ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [ "ui", "visual", "playtest" ]
+            },
+            "executable": {
+              "type": "string",
+              "minLength": 1
+            },
+            "arguments": {
+              "type": "array",
+              "items": { "type": "string" }
+            }
+          },
+          "required": [ "type", "executable" ]
+        }
+      ]
+    },
+    "source": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "provider": { "const": "existing" },
+            "productPath": {
+              "type": "string",
+              "minLength": 1
+            },
+            "entryPoint": {
+              "type": "string",
+              "minLength": 1
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^[A-Fa-f0-9]{64}$"
+            },
+            "commitSha": {
+              "type": "string",
+              "pattern": "^[A-Fa-f0-9]{40}$"
+            }
+          },
+          "required": [ "provider", "productPath", "entryPoint", "sha256" ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "provider": { "const": "ci" },
+            "archive": {
+              "type": "string",
+              "format": "uri",
+              "pattern": "^https://"
+            },
+            "archiveSha256": {
+              "type": "string",
+              "pattern": "^[A-Fa-f0-9]{64}$"
+            },
+            "entryPoint": {
+              "type": "string",
+              "minLength": 1
+            },
+            "commitSha": {
+              "type": "string",
+              "pattern": "^[A-Fa-f0-9]{40}$"
+            }
+          },
+          "required": [ "provider", "archive", "archiveSha256", "entryPoint" ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "provider": { "const": "godot" },
+            "repository": {
+              "type": "string",
+              "minLength": 1
+            },
+            "trustedRef": {
+              "type": "string",
+              "pattern": "^refs/(heads|tags)/.+$"
+            },
+            "commitSha": {
+              "type": "string",
+              "pattern": "^[A-Fa-f0-9]{40}$"
+            },
+            "editor": {
+              "type": "string",
+              "minLength": 1
+            },
+            "preset": {
+              "type": "string",
+              "minLength": 1
+            },
+            "projectDirectory": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [ "provider", "repository", "trustedRef", "commitSha", "editor", "preset" ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "provider": { "const": "unity" },
+            "repository": {
+              "type": "string",
+              "minLength": 1
+            },
+            "trustedRef": {
+              "type": "string",
+              "pattern": "^refs/(heads|tags)/.+$"
+            },
+            "commitSha": {
+              "type": "string",
+              "pattern": "^[A-Fa-f0-9]{40}$"
+            },
+            "editor": {
+              "type": "string",
+              "minLength": 1
+            },
+            "target": {
+              "enum": [ "windows64", "linux64" ]
+            },
+            "projectDirectory": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [ "provider", "repository", "trustedRef", "commitSha", "editor", "target" ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "provider": { "const": "custom" },
+            "repository": {
+              "type": "string",
+              "minLength": 1
+            },
+            "trustedRef": {
+              "type": "string",
+              "pattern": "^refs/(heads|tags)/.+$"
+            },
+            "commitSha": {
+              "type": "string",
+              "pattern": "^[A-Fa-f0-9]{40}$"
+            },
+            "registryFile": {
+              "type": "string",
+              "minLength": 1
+            },
+            "commandId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            }
+          },
+          "required": [ "provider", "repository", "trustedRef", "commitSha", "registryFile", "commandId" ]
+        }
+      ]
+    }
+  }
+}

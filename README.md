@@ -20,15 +20,15 @@ dotnet pack Gua.QA.slnx -c Release -o artifacts
 - `Gua.Cloud.Client`: independent library
 - `Gua.Execution.Cloud`: `Gua.Execution`, `Gua.Cloud.Client`
 - `Gua.QA.Runner`: `Gua.Execution`, `Gua.Execution.Cloud`
-- `Gua.QA.Cli`: `Gua.Execution`
+- `Gua.QA.Cli`: .NET tool combining `Gua.QA.Runner` with the Godot, Unity and Custom providers
 - `Gua.Reporting`: independent library
 - `Gua.Reporting.Cloud`: `Gua.Reporting`, `Gua.Cloud.Client`
 
-Runner and CLI are composition roots; no production project may reference either. The architecture test checks the declared project-reference graph. UI, Visual and Playtest remain independent products.
+The CLI composes the Runner. Shared packages do not depend on either entry point. The architecture test checks the declared project-reference graph. UI, Visual and Playtest remain independent products.
 
 The default package version is 0.1.0-alpha.1. Override VersionPrefix and VersionSuffix in an individual project for independent releases. Pack one project with `dotnet pack src/Gua.Execution/Gua.Execution.csproj -c Release`. Release dependencies before dependents, and verify dependency versions in the generated NuGet manifests. CI builds, tests and packs on all three OSes; it never pushes packages to NuGet automatically. Actual publishing is tracked in #10.
 
-Related: #1, #3–#12. Integration and executable entry points are implemented in later issues.
+See [the CLI guide](docs/cli.md) for installation, configuration and exit codes. Package publication is tracked in #10.
 
 移植先と残置先、Cloud API、実行 ID と成果物の受け渡し、参照切替の手順は [Playtest 移植契約](docs/playtest-migration.md) を参照。
 

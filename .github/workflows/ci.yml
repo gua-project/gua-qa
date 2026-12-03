@@ -20,6 +20,13 @@ jobs:
       - run: dotnet build Gua.QA.slnx -c Release --no-restore
       - run: dotnet test Gua.QA.slnx -c Release --no-build
       - run: dotnet pack Gua.QA.slnx -c Release --no-build -o artifacts
+      - name: Exercise installed CLI without Cloud
+        shell: pwsh
+        run: |
+          dotnet tool install Gua.QA.Cli --source ./artifacts --prerelease --tool-path ./artifacts/tools
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $tool = if ($IsWindows) { "./artifacts/tools/gua-qa.exe" } else { "./artifacts/tools/gua-qa" }
+          ./scripts/Test-Cli.ps1 -Tool $tool
       - uses: actions/upload-artifact@v4
         with:
           name: packages-${{ matrix.os }}

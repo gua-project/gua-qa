@@ -1,0 +1,110 @@
+using System.ComponentModel;
+using System.Reflection;
+using System.Text.Json;
+using Gua.Cloud.Client;
+using Gua.Execution;
+using Gua.Execution.Cloud;
+using Gua.QA.Runner;
+
+namespace Gua.QA.Cli;
+
+internal static class Program
+{
+    private const string Usage = """
+        gua-qa schema
+        gua-qa validate --config <gua-qa.json>
+        gua-qa run --config <gua-qa.json> --profile <id>
+        gua-qa listen --config <gua-qa.json>
+        gua-qa device register|update --config <gua-qa.json> --name <name> --device <runtime-device.json>
+        gua-qa --version
+        """;
+
+    private static async Task<int> Main(string[] args)
+    {
+        using var stop = new CancellationTokenSource();
+        Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
+        if (args is ["schema"])
+        {
+            using var schema = typeof(Program).Assembly.GetManifestResourceStream("gua-qa-v1.schema.json")!;
+            await schema.CopyToAsync(Console.OpenStandardOutput(), stop.Token);
+            return 0;
+        }
+        if (args is ["--version"])
+        {
+            Console.WriteLine(typeof(Program).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion);
+            return 0;
+        }
+        if (args is ["--help"] or ["-h"]) { Console.WriteLine(Usage); return 0; }
+        bool deviceCommand = args is ["device", "register" or "update", "--config", _, "--name", _, "--device", _];
+        if (!deviceCommand && args is not (["validate" or "listen", "--config", _] or ["run", "--config", _, "--profile", _]))
+        {
+            Console.Error.WriteLine(Usage);
+            return 2;
+        }
+        Settings config;
+        try
+        {
+            config = Settings.Read(args[deviceCommand ? 3 : 2]);
+            if (args[0] == "run" && !config.Profiles.ContainsKey(args[4])) throw new InvalidDataException("Unknown profile.");
+            if (args[0] == "listen" && config.Cloud == null) throw new InvalidDataException("listen requires cloud settings.");
+        }
+        catch (Exception e) when (e is IOException or JsonException or InvalidDataException or ArgumentException or UnauthorizedAccessException or NotSupportedException)
+        {
+            Console.Error.WriteLine(e.Message); return 2;
+        }
+        if (args[0] == "validate") { Console.WriteLine("Valid schemaVersion 1."); return 0; }
+
+        try
+        {
+            var keys = new MacRuntimeKeyStore();
+            var registry = new DeviceRegistry(Path.Combine(config.StateDirectory, "registered-devices"), keys);
+            if (deviceCommand)
+            {
+                using var file = File.OpenRead(args[7]);
+                var device = await JsonSerializer.DeserializeAsync<RuntimeDevice>(file, Settings.Json, stop.Token)
+                    ?? throw new InvalidDataException("Missing runtime device.");
+                await registry.RegisterAsync(args[5], device, args[1] == "update", stop.Token);
+                return 0;
+            }
+            using var http = new HttpClient();
+            using var reporter = config.Cloud is {} cloud && (args[0] == "listen"
+                ? config.Profiles.Values.Any(p => p.Output == "cloud") : config.Profiles[args[4]].Output == "cloud")
+                ? Connect(cloud, RunnerPermissions.SubmitRuns) : null;
+            LocalJobProfile Bind(string id)
+            {
+                var profile = config.Profiles[id];
+                IDeviceProvider device = profile.Ios is {} ios
+                    ? new IosDevice(registry.Load(ios.Name), ios.BundleId, keys)
+                    : new LocalProcessDevice(profile.DeviceId!.Value, profile.GameArguments ?? []);
+                StartMode mode = profile.Ios?.Mode == "attach" ? new StartMode.AttachRuntime() : new StartMode.Launch();
+                return new(config.Cloud?.Project ?? "local", id,
+                    new ExecutionHost(Path.Combine(config.StateDirectory, "devices"), config.ProductRoot),
+                    profile.Source.Bind(config, http), device,
+                    mode, TimeSpan.FromSeconds(profile.TimeoutSeconds),
+                    new ProfileTest(config, id, profile, reporter).ExecuteAsync, profile.AllowGitHubSource);
+            }
+            if (args[0] == "listen")
+            {
+                using var jobs = Connect(config.Cloud!, RunnerPermissions.WorkJobs);
+                var worker = new CloudJobWorker(jobs, Path.Combine(config.StateDirectory, "jobs"), config.Profiles.Keys.Select(Bind));
+                await worker.ListenAsync(stop.Token);
+                return 0;
+            }
+            var selected = Bind(args[4]);
+            var assignment = new JobAssignment("local", "local", selected.Id);
+            var result = await selected.Prepare(assignment)!(new(assignment, Guid.NewGuid().ToString("N")), stop.Token);
+            return result.ExitCode == 0 ? 0 : 1;
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { return 4; }
+        catch (TimeoutException e) { Console.Error.WriteLine(e.Message); return 5; }
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or HttpRequestException
+            or NotSupportedException or InvalidOperationException or Win32Exception or ArgumentException or KeyNotFoundException
+            or OperationCanceledException or JsonException or System.Security.Cryptography.CryptographicException)
+        {
+            Console.Error.WriteLine(e.Message); return 3;
+        }
+    }
+
+    private static RunnerCloudClient Connect(CloudSettings config, RunnerPermissions permissions) =>
+        new(new RunnerEndpoint(config.Origin, config.Project), config.RunnerId, permissions);
+}
