@@ -61,3 +61,20 @@ Runner はテスト結果をローカルに確定してから転送状態を更�
 5. **重複削除** — #90/#91 に削除するファイル・型・設定・置換テストと結果を記録し、切替後の回帰が通った範囲を削除する。Reporting の Playtest 正式対応は [#92](https://github.com/gua-project/gua-playtest/issues/92) で扱う。
 
 **契約策定時の検証** — 上記の固定コミットでソース、テスト、設定、ライセンス表示、Cloud ルートを照合した。Windows で `dotnet test Gua.QA.slnx -c Release` を実行し、パッケージの依存方向テスト 1 件が成功した。実機・Cloud 統合試験は上記の切替時に行う。
+
+## Cloud 接続・認証の移植結果（QA #7）
+
+`Gua.Cloud.Client` は Playtest の通信契約を基に独立実装した。移植元の責務と公開 API の対応は次の通り。
+
+| Playtest の入口 | QA 側の入口 |
+| --- | --- |
+| CloudCredentialCommand の登録・読取・削除 | `RunnerEndpoint` と `WindowsRunnerCredentials.Store / Read / Forget` |
+| CloudRegistration の排他・交換、プロフィールの登録照合 | `RunnerCloudClient.GetSelfAsync` と各操作内部のスコープ別交換 |
+| CloudDelivery の Run 送信・受領 ID 照合 | `SubmitRunAsync`。呼び出し元が共有を許可した Run JSON を渡す |
+| HeadlessRunner の Job API 通信 | `ClaimAsync / HeartbeatAsync / CompleteAsync`。リース管理と完了再送は [QA #8](https://github.com/gua-project/gua-qa/issues/8) が担当 |
+
+管理者が指定した HTTPS origin と project で `RunnerEndpoint` を作成する。Windows では既存 Playtest の資格情報を同じユーザーで利用できる。初回は権限を指定せず `GetSelfAsync` で登録先を照合する。管理者が承認した Runner ID を固定し、結果送信には `RunnerPermissions.SubmitRuns`、遠隔実行には `RunnerPermissions.WorkJobs` を指定する。既定では両方無効。各操作は応答を受信するまで Playtest と同じ登録ロックを保持する。
+
+資格情報が失効すると HTTP 401 を呼び出し元に返す。管理者が Cloud で更新した登録資格情報を Runner ホストの `Store` で置き換えれば、次の操作から新しい値を使う。`Forget` はローカルの削除で、サーバー側の失効は Cloud の管理画面で行う。他の OS で使用する場合はホストの秘密ストアを読む `IRunnerCredentialSource` を渡す。
+
+Windows の Release テストで資格情報の更新・削除・保存先分離、スコープと Runner ID の照合、失効応答、排他とキャンセル、既存ルートと受領 ID の照合を検証した。通信は模擬 HTTP を使用した。実装は [QA #7](https://github.com/gua-project/gua-qa/issues/7)、パッケージ公開後の参照切替と実 Cloud との統合検証は [Playtest #91](https://github.com/gua-project/gua-playtest/issues/91) で追跡する。
