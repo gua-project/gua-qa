@@ -4,6 +4,7 @@
     <IsTestProject>true</IsTestProject>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../../src/Gua.QA.Runner/Gua.QA.Runner.csproj" />
     <ProjectReference Include="../../src/Gua.Cloud.Client/Gua.Cloud.Client.csproj" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
     <PackageReference Include="xunit" Version="2.9.3" />

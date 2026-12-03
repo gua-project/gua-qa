@@ -5,6 +5,7 @@
     <IsPackable>true</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Gua.Cloud.Client.Tests" />
     <ProjectReference Include="../Gua.Execution/Gua.Execution.csproj" />
     <ProjectReference Include="../Gua.Cloud.Client/Gua.Cloud.Client.csproj" />
   </ItemGroup>
