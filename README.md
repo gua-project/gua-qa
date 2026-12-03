@@ -24,7 +24,7 @@ dotnet pack Gua.QA.slnx -c Release -o artifacts
 - `Gua.Reporting`: independent library
 - `Gua.Reporting.Cloud`: `Gua.Reporting`, `Gua.Cloud.Client`
 
-The projects are initially library scaffolds, not working providers or CLI tools. Runner and CLI are composition roots; no production project may reference either. The architecture test checks the declared project-reference graph. UI, Visual and Playtest remain independent products.
+Runner and CLI are composition roots; no production project may reference either. The architecture test checks the declared project-reference graph. UI, Visual and Playtest remain independent products.
 
 The default package version is 0.1.0-alpha.1. Override VersionPrefix and VersionSuffix in an individual project for independent releases. Pack one project with `dotnet pack src/Gua.Execution/Gua.Execution.csproj -c Release`. Release dependencies before dependents, and verify dependency versions in the generated NuGet manifests. CI builds, tests and packs on all three OSes; it never pushes packages to NuGet automatically. Actual publishing is tracked in #10.
 
@@ -41,3 +41,25 @@ iOS ではホストが署名と Bundle ID を確認し、Xcode で配置する�
 終了時にホストが起動したプロセスと接続を解放する。ホストの異常終了、端末操作の応答喪失、cleanup 失敗で予約が残った場合は、担当者が端末とプロセスの状態を確認して予約ディレクトリの該当 UUID の `.lock` を解除する。
 
 受入条件は [QA #4](https://github.com/gua-project/gua-qa/issues/4)、移植契約は [QA #3](https://github.com/gua-project/gua-qa/issues/3)、Playtest の呼び出し元切替は [Playtest #90](https://github.com/gua-project/gua-playtest/issues/90) を参照。
+
+## Godot Windows Desktop
+
+Windows ホストで Godot の Windows Desktop preset を release export する。Runner 側に Godot エディターと同じ版の Windows export template を用意し、ゲーム側には `project.godot` と `export_presets.cfg` を置く。`ProjectDirectory` は checkout からの相対パスで、省略時はリポジトリ直下を使う。
+
+```csharp
+var provider = new GodotWindowsBuildProvider(godotExe, "Windows Desktop", productRoot, "game");
+var source = new GitBuild(repository, "refs/heads/main", commitSha, scratchRoot, provider);
+var host = new ExecutionHost(reservationDirectory, productRoot);
+await host.RunAsync(source, new LocalProcessDevice(deviceId), new StartMode.Launch(),
+    adapter, TimeSpan.FromMinutes(10), cancellationToken);
+```
+
+`productRoot` は checkout の外にある管理者指定の絶対パスだ。エクスポート成功後、`game.exe` と `.pck`・DLL などの付属ファイルをビルド単位のディレクトリにまとめて配置する。Windows のローカル実行ではその位置から起動する。ホストは起動前に EXE の SHA-256 を照合する。
+
+ビルド済みゲームは、付属ファイルを含むディレクトリを同じルートに配置し、上の `source` を次の値に置き換える。ファイル名は実際のエクスポートに合わせる。この経路では Godot エディターも checkout も不要だ。
+
+```csharp
+var source = new ExistingProduct(new Product("release", "release/MyGame.exe", expectedExeSha256));
+```
+
+[QA #5](https://github.com/gua-project/gua-qa/issues/5) は Playtest の Windows export 契約を [QA #4 の共通実行基盤](https://github.com/gua-project/gua-qa/issues/4) に接続する。Windows x64・Godot 4.7 で、GDScript fixture の export、無効な preset の失敗処理、ソース削除後のヘッドレス起動と再利用を検証した。再現するには Windows で `GUA_TEST_GODOT` に Godot 実行ファイルの絶対パスを設定し、`dotnet test Gua.QA.slnx -c Release --filter FullyQualifiedName~GodotTests` を実行する。

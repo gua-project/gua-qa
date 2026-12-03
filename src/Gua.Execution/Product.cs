@@ -22,7 +22,7 @@ public sealed record Product(string ProductPath, string EntryPoint, string Sha25
         return new VerifiedProduct(product, entry, digest, CommitSha);
     }
 
-    private static bool IsWithin(string root, string path)
+    internal static bool IsWithin(string root, string path)
     {
         var relative = Path.GetRelativePath(root, path);
         return !Path.IsPathRooted(relative) && relative != ".." &&

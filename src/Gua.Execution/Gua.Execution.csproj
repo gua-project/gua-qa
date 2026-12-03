@@ -4,4 +4,7 @@
     <Description>Gua QA foundation: Gua.Execution.</Description>
     <IsPackable>true</IsPackable>
   </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Gua.Execution.Godot" />
+  </ItemGroup>
 </Project>
