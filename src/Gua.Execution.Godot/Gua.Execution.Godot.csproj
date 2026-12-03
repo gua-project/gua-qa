@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Gua.Execution.Godot</PackageId>
+    <Description>Gua QA foundation: Gua.Execution.Godot.</Description>
+    <IsPackable>true</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Gua.Execution/Gua.Execution.csproj" />
+  </ItemGroup>
+</Project>
