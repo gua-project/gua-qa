@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Gua.Execution</PackageId>
+    <Description>Gua QA foundation: Gua.Execution.</Description>
+    <IsPackable>true</IsPackable>
+  </PropertyGroup>
+</Project>

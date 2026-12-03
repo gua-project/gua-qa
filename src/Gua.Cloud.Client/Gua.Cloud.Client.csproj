@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Gua.Cloud.Client</PackageId>
+    <Description>Gua QA foundation: Gua.Cloud.Client.</Description>
+    <IsPackable>true</IsPackable>
+  </PropertyGroup>
+</Project>

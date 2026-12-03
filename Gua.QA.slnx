@@ -1,0 +1,17 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Gua.Execution/Gua.Execution.csproj" />
+    <Project Path="src/Gua.Execution.Godot/Gua.Execution.Godot.csproj" />
+    <Project Path="src/Gua.Execution.Unity/Gua.Execution.Unity.csproj" />
+    <Project Path="src/Gua.Execution.Custom/Gua.Execution.Custom.csproj" />
+    <Project Path="src/Gua.Cloud.Client/Gua.Cloud.Client.csproj" />
+    <Project Path="src/Gua.Execution.Cloud/Gua.Execution.Cloud.csproj" />
+    <Project Path="src/Gua.QA.Runner/Gua.QA.Runner.csproj" />
+    <Project Path="src/Gua.QA.Cli/Gua.QA.Cli.csproj" />
+    <Project Path="src/Gua.Reporting/Gua.Reporting.csproj" />
+    <Project Path="src/Gua.Reporting.Cloud/Gua.Reporting.Cloud.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Gua.QA.Architecture.Tests/Gua.QA.Architecture.Tests.csproj" />
+  </Folder>
+</Solution>

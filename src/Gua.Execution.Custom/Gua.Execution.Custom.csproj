@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Gua.Execution.Custom</PackageId>
+    <Description>Gua QA foundation: Gua.Execution.Custom.</Description>
+    <IsPackable>true</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Gua.Execution/Gua.Execution.csproj" />
+  </ItemGroup>
+</Project>

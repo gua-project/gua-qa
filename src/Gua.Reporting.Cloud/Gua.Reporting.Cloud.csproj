@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Gua.Reporting.Cloud</PackageId>
+    <Description>Gua QA foundation: Gua.Reporting.Cloud.</Description>
+    <IsPackable>true</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Gua.Reporting/Gua.Reporting.csproj" />
+    <ProjectReference Include="../Gua.Cloud.Client/Gua.Cloud.Client.csproj" />
+  </ItemGroup>
+</Project>

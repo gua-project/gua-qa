@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Gua.QA.Runner</PackageId>
+    <Description>Gua QA foundation: Gua.QA.Runner.</Description>
+    <IsPackable>true</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Gua.Execution/Gua.Execution.csproj" />
+    <ProjectReference Include="../Gua.Execution.Cloud/Gua.Execution.Cloud.csproj" />
+  </ItemGroup>
+</Project>
