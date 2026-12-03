@@ -29,3 +29,5 @@ The projects are initially library scaffolds, not working providers or CLI tools
 The default package version is 0.1.0-alpha.1. Override VersionPrefix and VersionSuffix in an individual project for independent releases. Pack one project with `dotnet pack src/Gua.Execution/Gua.Execution.csproj -c Release`. Release dependencies before dependents, and verify dependency versions in the generated NuGet manifests. CI builds, tests and packs on all three OSes; it never pushes packages to NuGet automatically. Actual publishing is tracked in #10.
 
 Related: #1, #3–#12. Integration and executable entry points are implemented in later issues.
+
+移植先と残置先、Cloud API、実行 ID と成果物の受け渡し、参照切替の手順は [Playtest 移植契約](docs/playtest-migration.md) を参照。
