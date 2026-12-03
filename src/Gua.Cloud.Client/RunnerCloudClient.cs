@@ -45,6 +45,12 @@ public sealed class RunnerCloudClient : IDisposable
             MaxResponseContentBufferSize = 8192 };
     }
 
+    public string Project => endpoint.Project;
+
+    // Isolate local job receipts across origins, projects and runner registrations.
+    public string RegistrationKey => Convert.ToHexString(SHA256.HashData(
+        Encoding.UTF8.GetBytes(endpoint.CredentialTarget + "/" + runnerId)));
+
     public async Task<RunnerIdentity> GetSelfAsync(CancellationToken token = default)
     {
         using var owner = await LockAsync(token);

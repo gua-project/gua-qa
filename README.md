@@ -88,3 +88,23 @@ var source = new ExistingProduct(new Product("release", "release/MyGame.exe", ex
 ```
 
 Windows で Unity の実ビルドを含めて再現するには、`GUA_TEST_UNITY` にライセンス認証済みの Unity Editor の絶対パスを設定し、`dotnet test Gua.QA.slnx -c Release` を実行する。実ビルド fixture は Unity 6000.5.3f1 の Windows64 を使用する。独自コマンドと CI ZIP のテストは Editor がなくても実行できる。
+
+## Cloud からのジョブ実行
+
+Runner ホストで `RunnerCloudClient` に接続先のプロジェクト、登録済み Runner ID、`RunnerPermissions.WorkJobs` を設定する。管理者が許可した成果物またはビルド手順、端末、起動モード、アダプターを `LocalJobProfile` に登録する。次は、用意したローカル設定を用いてジョブを待ち受ける例だ。
+
+```csharp
+using var cloud = new RunnerCloudClient(endpoint, runnerId, RunnerPermissions.WorkJobs, credentials);
+var profile = new LocalJobProfile(endpoint.Project, "desktop", host, source, device,
+    new StartMode.Launch(), TimeSpan.FromMinutes(10), adapter);
+var worker = new CloudJobWorker(cloud, stateDirectory, [profile]);
+await worker.ListenAsync(cancellationToken);
+```
+
+`PollAsync` は1回の取得、実行、完了通知を行う。手動ジョブには登録済みの成果物または固定コミットを使う。GitHub 自動ジョブを許可する場合は、リポジトリ・ref・ビルド Provider を指定した `GitBuild` を登録し、対象プロファイルだけ `AllowGitHubSource` を有効にする。割当ごとにリポジトリと ref を照合し、指定 SHA がその ref に属することを GitBuild が確認してからビルドする。端末、実行ファイル、引数を指令から設定する経路はない。
+
+アダプターは `JobAttempt` の jobId・attemptId・runId と検証済み成果物を受け取り、終了コードを `JobResult` で返す。関連する Run を同じ Cloud プロジェクトと Runner に登録し、受領を確認したアダプターだけが `RegisteredRunId` にその runId を返す。Worker 自身が送信するのは対応プロファイル、リース更新、完了情報で、ゲーム本体はローカルに置く。
+
+`stateDirectory` には再起動後も維持する Runner 専用の絶対パスを指定する。同じ登録には常に同じディレクトリを使う。Worker は初回起動前に割当と runId を記録し、完了通知前に結果を保存する。応答喪失後に同じ割当が届くと保存済み結果を再送する。起動済みで結果が残っていないジョブは `AlreadyClaimed` として二重起動を防ぐ。Cloud のキャンセル・再割当による 409、または更新できずローカルの20秒のリース予算が尽きた場合、Worker は実行をキャンセルし、端末解放を待つ。
+
+[QA #8](https://github.com/gua-project/gua-qa/issues/8) は既存 Cloud API と [#7 のクライアント](https://github.com/gua-project/gua-qa/issues/7) を利用する。[Playtest #88](https://github.com/gua-project/gua-playtest/issues/88) の GitHub 割当照合を QA 側に集約し、[Playtest #85](https://github.com/gua-project/gua-playtest/issues/85) の端末予約・配置は [#4 の実行基盤](https://github.com/gua-project/gua-qa/issues/4) を使う。Playtest の参照切替と旧実装の整理は [Playtest #91](https://github.com/gua-project/gua-playtest/issues/91)、CLI・設定ファイルへの接続は [QA #9](https://github.com/gua-project/gua-qa/issues/9) で行う。
