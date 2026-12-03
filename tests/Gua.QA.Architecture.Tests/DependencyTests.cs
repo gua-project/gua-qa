@@ -8,7 +8,7 @@ public sealed class DependencyTests
     [Fact]
     public void ProductionProjectGraphIsAcyclicAndDoesNotDependOnEntryPoints()
     {
-        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        DirectoryInfo? root = new DirectoryInfo(AppContext.BaseDirectory);
         while (root is not null && !File.Exists(Path.Combine(root.FullName, "Gua.QA.slnx")))
             root = root.Parent;
         Assert.NotNull(root);
