@@ -41,7 +41,16 @@ public sealed record GitBuild(string Repository, string TrustedRef, string Commi
                 foreach (var file in Directory.EnumerateFiles(Path.Combine(stage, ".git"), "*",
                     new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint }))
                     File.SetAttributes(file, FileAttributes.Normal);
-            Directory.Delete(stage, true);
+            // On Windows a Unity build worker can briefly retain its working directory
+            // after the editor exits. Finish cleanup even if the run was cancelled.
+            for (var attempt = 0; ; attempt++)
+            {
+                try { Directory.Delete(stage, true); break; }
+                catch (IOException ex) when (OperatingSystem.IsWindows() && (ex.HResult & 0xffff) == 32 && attempt < 40)
+                {
+                    await Task.Delay(250);
+                }
+            }
         }
     }
 }

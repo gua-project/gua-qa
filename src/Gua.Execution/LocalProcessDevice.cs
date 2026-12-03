@@ -60,10 +60,12 @@ internal static class ToolProcess
     }
 
     internal static async Task RunAsync(string file, IEnumerable<string> args, CancellationToken token,
-        string? workingDirectory = null)
+        string? workingDirectory = null, IReadOnlyDictionary<string, string>? environment = null)
     {
         token.ThrowIfCancellationRequested();
         var start = new ProcessStartInfo(file) { UseShellExecute = false };
+        if (environment != null)
+            foreach (var (key, value) in environment) start.Environment[key] = value;
         if (workingDirectory != null) start.WorkingDirectory = workingDirectory;
         foreach (var argument in args) start.ArgumentList.Add(argument);
         using var process = Process.Start(start) ?? throw new IOException("Tool failed to start.");
