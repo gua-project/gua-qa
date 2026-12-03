@@ -6,5 +6,7 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Gua.Execution.Godot" />
+    <InternalsVisibleTo Include="Gua.Execution.Unity" />
+    <InternalsVisibleTo Include="Gua.Execution.Custom" />
   </ItemGroup>
 </Project>
