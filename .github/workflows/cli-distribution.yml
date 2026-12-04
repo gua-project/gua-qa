@@ -1,0 +1,110 @@
+name: Build CLI distributions
+on:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+  pull_request:
+    paths:
+      - '.github/workflows/cli-distribution.yml'
+      - '.github/workflows/nuget-publish.yml'
+      - 'scripts/cli-distribution.py'
+
+permissions:
+  contents: read
+
+env:
+  QA_VERSION: ${{ inputs.version || '0.0.0' }}
+
+jobs:
+  binaries:
+    strategy:
+      matrix:
+        include:
+          - { os: windows-latest, rid: win-x64 }
+          - { os: macos-15-intel, rid: osx-x64 }
+          - { os: macos-latest, rid: osx-arm64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Publish self-contained CLI
+        shell: pwsh
+        run: dotnet publish src/Gua.QA.Cli -c Release -r ${{ matrix.rid }} --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None "-p:Version=$env:QA_VERSION" -o packed
+      - name: Stage Windows executable
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item dist -ItemType Directory
+          Copy-Item packed/Gua.QA.Cli.exe dist/gua-qa.exe
+          if ((& ./dist/gua-qa.exe --version).Split('+')[0] -ne $env:QA_VERSION) { throw 'Wrong CLI version' }
+      - name: Stage and test macOS archive
+        if: runner.os == 'macOS'
+        run: |
+          mkdir dist verify
+          mv packed/Gua.QA.Cli packed/gua-qa
+          codesign --force --sign - packed/gua-qa
+          tar -czf dist/gua-qa-${{ matrix.rid }}.tar.gz -C packed gua-qa
+          tar -xzf dist/gua-qa-${{ matrix.rid }}.tar.gz -C verify
+          codesign --verify --strict verify/gua-qa
+          test "$(verify/gua-qa --version | cut -d+ -f1)" = "$QA_VERSION"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-${{ matrix.rid }}
+          path: dist/*
+          if-no-files-found: error
+          overwrite: true
+
+  metadata:
+    needs: binaries
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: cli-*
+          merge-multiple: true
+          path: dist
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Generate distribution metadata
+        shell: pwsh
+        run: |
+          python scripts/cli-distribution.py $env:QA_VERSION dist
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m zipfile -c dist/winget-manifests.zip dist/winget/manifests
+      - uses: actions/upload-artifact@v4
+        with:
+          name: distribution-release
+          path: |
+            dist/gua-qa.exe
+            dist/*.tar.gz
+            dist/gua-qa.rb
+            dist/winget-manifests.zip
+          if-no-files-found: error
+          overwrite: true
+
+  homebrew:
+    needs: metadata
+    runs-on: macos-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: distribution-release
+          path: dist
+      - name: Install and test the formula against this run's archives
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_INSTALL_CLEANUP: '1'
+        run: |
+          set -euo pipefail
+          brew tap-new gua-local/test
+          formula="$(brew --repository gua-local/test)/Formula/gua-qa.rb"
+          sed "s|https://github.com/gua-project/gua-qa/releases/download/gua-qa-v$QA_VERSION/|file://$PWD/dist/|g" dist/gua-qa.rb > "$formula"
+          brew install gua-local/test/gua-qa
+          test "$(gua-qa --version | cut -d+ -f1)" = "$QA_VERSION"
+          brew test gua-local/test/gua-qa

@@ -58,3 +58,10 @@ node scripts/test-local-worker.mjs ../gua-cloud 'C:/Program Files/Git/usr/bin/op
 macOS の QA CLI とペアリング済みの iPhone 16 で、署名済みの Little Adventurer Guild を検証しました。USB で転送したループバック WebSocket と既存の Keychain 登録を使い、QA の端末登録、起動済みゲームへの `attach`、実際のビルド識別子の照合を確認しました。同じゲームに対する読み取り専用のシナリオでは、タイトル画面の `start.visible` が真になり、`Passed / GoalSatisfied` で終了しました。
 
 QA の `launch` で署名済みアプリを再配置すると、ゲームが待ち受けを始めるまで一時的に接続を拒否することがありました。起動直後の WebSocket 接続を最大10秒の期限内で再試行する修正後、実機で再配置、起動、認証、ビルド照合、結果保存、所有プロセスの停止、予約解放を確認しました。この実機試験の通信経路は USB 転送です。Wi-Fi/WSS と本番 Cloud を経由する実機試験は別途確認が必要です。
+
+## WinGet と Homebrew の配布
+
+安定版タグを push すると、Windows x64 と macOS（arm64・x64）の自己完結型 CLI を各 OS でビルドし、起動を確認します。タグのテストと配布物の検証が通ると、GitHub Release に Windows の EXE、Mac 用アーカイブ、Homebrew formula、WinGet マニフェスト ZIP が掲載されます。先行版タグは NuGet のみを対象とします。
+
+- **Homebrew** は [gua-project/homebrew-tap](https://github.com/gua-project/homebrew-tap) の同期ジョブが最新の安定版から formula を取得します。通常は6時間以内に確認します。すぐに反映するには tap の Actions で「Sync Gua QA」を実行してください。
+- **WinGet** は [link1345/winget-pkgs](https://github.com/link1345/winget-pkgs) の版ごとのブランチから Microsoft に PR を提出します。自動提出には QA の `release` 環境に `WINGET_SUBMIT_TOKEN` を登録してください。指定 fork への書き込みと、そこから `microsoft/winget-pkgs` への PR 作成が可能なアカウントを使います。設定しない場合も Release とマニフェストは公開されます。手動提出は Python 3.11 以降と GitHub CLI を使い、同じ権限のアカウントで `gh auth login` した後、リポジトリ直下で `python scripts/submit-winget.py X.Y.Z` を実行してください。スクリプトは公開済み Release の SHA-256 を照合し、同じ版の提出を再実行した場合は既存 PR を表示します。WinGet からインストールできるのは Microsoft が採用した後です。

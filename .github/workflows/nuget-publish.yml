@@ -66,3 +66,64 @@ jobs:
           NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
         run: |
           ./scripts/Publish-Phase1Packages.ps1 -Packages release -Version $env:QA_VERSION
+
+  cli-distribution:
+    needs: version
+    if: ${{ !contains(needs.version.outputs.version, '-') }}
+    uses: ./.github/workflows/cli-distribution.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+
+  release-cli:
+    needs: [verify, cli-distribution]
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: distribution-release
+          path: dist
+      - name: Publish verified binaries and manifests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          if ! gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null; then
+            gh release create "$tag" -R "$GITHUB_REPOSITORY" --verify-tag --draft --title "$tag" --generate-notes
+          fi
+          gh release view "$tag" -R "$GITHUB_REPOSITORY" --json assets,isDraft > existing.json
+          for file in dist/*; do
+            name=$(basename "$file")
+            hash=$(sha256sum "$file" | cut -d' ' -f1)
+            if jq -e --arg name "$name" '.assets[] | select(.name==$name)' existing.json >/dev/null; then
+              jq -e --arg name "$name" --arg sha "sha256:$hash" '.assets[] | select(.name==$name and .digest==$sha)' existing.json >/dev/null
+            else
+              jq -e '.isDraft' existing.json >/dev/null
+              gh release upload "$tag" "$file" -R "$GITHUB_REPOSITORY"
+            fi
+          done
+          if jq -e '.isDraft' existing.json >/dev/null; then
+            gh release edit "$tag" -R "$GITHUB_REPOSITORY" --draft=false
+          fi
+
+  submit-winget:
+    needs: [version, release-cli]
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Submit manifests through the maintainer fork
+        env:
+          GH_TOKEN: ${{ secrets.WINGET_SUBMIT_TOKEN }}
+          QA_VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo "Run \`python scripts/submit-winget.py $QA_VERSION\` with an authenticated maintainer account." >> "$GITHUB_STEP_SUMMARY"
+          else
+            python scripts/submit-winget.py "$QA_VERSION"
+          fi

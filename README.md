@@ -6,7 +6,16 @@ Gua QA は、ゲームを起動してテストを実行し、その結果を記�
 
 ## 導入する
 
-[.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) をインストールしてください。NuGet に安定版が公開されたら、次のコマンドで CLI を導入できます。先行版を選ぶ場合は `--version <バージョン>` を指定します。
+安定版の公開後は、お使いの OS に合わせて CLI をインストールできます。
+
+| 環境 | インストールコマンド | 利用できる時期 |
+| --- | --- | --- |
+| Windows x64 | `winget install --id GuaProject.GuaQA --exact` | Microsoft の WinGet カタログへの掲載後 |
+| macOS（Apple Silicon・Intel） | `brew install gua-project/tap/gua-qa` | [Gua の tap](https://github.com/gua-project/homebrew-tap) に安定版が反映された後 |
+
+インストール後は `gua-qa --version` で確認できます。WinGet 版と Homebrew 版は .NET ランタイムを同梱しています。以下の UI テストをビルド・実行する場合は [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) もインストールしてください。
+
+.NET SDK を使う環境では NuGet の .NET Tool としても導入できます。先行版を選ぶ場合は `--version <バージョン>` を指定します。
 
 ```sh
 dotnet tool install --global Gua.QA.Cli
@@ -25,7 +34,7 @@ $qa = (Get-Command ./artifacts/tools/gua-qa).Source
 
 ## 最初の UI テストを実行する
 
-リポジトリ直下で次を実行します。グローバルにインストールした場合は `$qa = 'gua-qa'` と設定してください。サンプルは .NET ホストを起動し、テスト内に作った UI のボタンを押して表示が変わることを確認します。ゲームの用意や Cloud アカウントは不要です。
+リポジトリ直下で次を実行します。WinGet・Homebrew またはグローバルな .NET Tool でインストールした場合は `$qa = 'gua-qa'` と設定してください。サンプルは .NET ホストを起動し、テスト内に作った UI のボタンを押して表示が変わることを確認します。ゲームの用意や Cloud アカウントは不要です。
 
 ```powershell
 dotnet build examples/Gua.UiTests -c Release
