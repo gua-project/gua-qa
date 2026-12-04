@@ -53,7 +53,8 @@ public sealed class ArtifactOutbox(string stateDirectory, RunnerCloudClient clie
                 if (approval == null || approval.Key() != key) throw new InvalidDataException("Invalid pending approval.");
                 await DeliverAsync(approval, await ReadApprovedAsync(approval, token), pending, receipt, token);
             }
-            catch (Exception e) when (e is IOException or HttpRequestException or InvalidDataException or JsonException)
+            catch (Exception e) when (e is IOException or HttpRequestException or InvalidDataException or JsonException ||
+                e is OperationCanceledException && !token.IsCancellationRequested)
             {
                 failures.Add(e);
             }

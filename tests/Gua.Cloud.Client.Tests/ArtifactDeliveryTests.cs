@@ -60,6 +60,56 @@ public sealed partial class RunnerClientTests
         Assert.Equal(saved, await File.ReadAllBytesAsync(envelope));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RetryContinuesAfterHttpTimeoutButStopsOnCallerCancellation(bool cancelBatch)
+    {
+        using var stop = new CancellationTokenSource();
+        bool offline = true;
+        int attempts = 0;
+        using var client = Client(RunnerPermissions.SubmitRuns, request =>
+        {
+            if (offline) throw new HttpRequestException("Offline");
+            if (request.RequestUri!.Segments.Last() == "token") return Task.FromResult(Grant("runs:write"));
+            if (++attempts == 1)
+            {
+                if (cancelBatch) stop.Cancel();
+                throw new TaskCanceledException();
+            }
+            return Task.FromResult(Json(new { state = "ready", id = "received" }));
+        });
+        var outbox = new ArtifactOutbox(locks.FullName, client);
+        foreach (string runId in new[] { "first", "second" })
+        {
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(new { runId, status = "Passed", reason = "GoalSatisfied",
+                origin = "Condition", postProcessingComplete = true });
+            var sha = Convert.ToHexStringLower(SHA256.HashData(bytes));
+            var report = new LocalReport(Path.Combine(locks.FullName, "runs"), runId);
+            await File.WriteAllBytesAsync(Path.Combine(report.DirectoryPath, "summary.json"), bytes);
+            await report.SaveAsync(new(runId, "playtest", new("local", Guid.NewGuid(), "Windows", new string('0', 64)),
+                null, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, "passed", 0,
+                [new(runId, "report", "summary.json", bytes.Length, sha)]));
+            await Assert.ThrowsAsync<HttpRequestException>(() => outbox.SendReviewedAsync(runId, "report", sha));
+        }
+
+        offline = false;
+        if (cancelBatch)
+        {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => outbox.RetryAsync(stop.Token));
+            Assert.Equal(1, attempts);
+        }
+        else
+        {
+            var failure = await Assert.ThrowsAsync<IOException>(() => outbox.RetryAsync(stop.Token));
+            Assert.IsAssignableFrom<OperationCanceledException>(failure.InnerException);
+            Assert.Equal(2, attempts);
+        }
+        // Only the entries still pending should need a new reservation.
+        await outbox.RetryAsync();
+        Assert.Equal(3, attempts);
+    }
+
     [Fact]
     public async Task RejectsUnapprovedOrPrivateContentBeforeAnyRequest()
     {
