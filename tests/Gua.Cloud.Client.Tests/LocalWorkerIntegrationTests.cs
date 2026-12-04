@@ -60,6 +60,12 @@ public sealed class LocalWorkerIntegrationTests
                 var outbox = new Gua.Reporting.Cloud.ArtifactOutbox(state, reports);
                 string id = await outbox.SendReviewedAsync(Path.GetFileName(directory), "image", sha256);
                 Assert.Equal(id, await outbox.SendReviewedAsync(Path.GetFileName(directory), "image", sha256));
+                var actual = envelope.RootElement.GetProperty("artifacts").EnumerateArray().Single(a =>
+                    a.GetProperty("kind").GetString() == "image" && a.GetProperty("path").GetString()!.EndsWith("/actual.png"));
+                string actualDigest = actual.GetProperty("sha256").GetString()!;
+                string actualId = await outbox.SendReviewedAsync(Path.GetFileName(directory), "image", actualDigest);
+                await File.WriteAllBytesAsync(Path.Combine(state, "actual-receipt.json"),
+                    JsonSerializer.SerializeToUtf8Bytes(new { artifact = actualId, sha256 = actualDigest }));
                 await File.WriteAllBytesAsync(Path.Combine(state, "image-receipt.json"), JsonSerializer.SerializeToUtf8Bytes(new { id, sha256 }));
             }
             Assert.Equal(f.Runner, (await jobs.GetSelfAsync()).Id);

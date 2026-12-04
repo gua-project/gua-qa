@@ -64,7 +64,8 @@ try {
   const commitSha = "a".repeat(40);
   const job = await (await post(projects + "/" + project.id + "/jobs", { requestId: randomUUID(), targetRunnerId: runner.id,
     profileId: "phase1", repository: "fixture/game", commitSha }, member, 201)).json();
-  const visualState = process.argv.slice(4).includes("--images") ? join(dir, "visual") : null;
+  const baselines = process.argv.slice(4).includes("--baselines");
+  const visualState = baselines || process.argv.slice(4).includes("--images") ? join(dir, "visual") : null;
   if (visualState) execFileSync("python", ["scripts/test-visual-baseline.py", "--export-diff-state", visualState],
     { cwd: qa, stdio: "inherit" });
   const fixture = join(dir, "registration.json");
@@ -82,6 +83,44 @@ try {
     assert.equal(download.status, 200);
     assert.equal(createHash("sha256").update(Buffer.from(await download.arrayBuffer())).digest("hex"), sha256);
     console.log("Verified member download of the reviewed Visual diff.");
+  }
+  if (baselines) {
+    const source = JSON.parse(readFileSync(join(visualState, "actual-receipt.json"), "utf8"));
+    const key = { name: "menu", environment: "test-renderer", width: 1, height: 1 };
+    const path = "projects/" + project.id + "/baselines";
+    const url = origin + "/api/v1/" + path + "/menu/test-renderer/1/1";
+    const approval = { ...source, ...key };
+    await post(path, approval, {}, 401);
+    await post(path, approval, { Cookie: member.Cookie }, 403);
+    await post(path, { ...approval, width: 2 }, member, 409);
+    await post(path, { ...approval, sha256: "0".repeat(64) }, member, 409);
+    await post(path, approval, member, 200);
+    await db.prepare("UPDATE artifacts SET expires=unixepoch()-1 WHERE id=?").bind(source.artifact).run();
+    assert.equal((await worker.fetch(url)).status, 401);
+    const record = await (await worker.fetch(url, { headers: member })).json();
+    assert.equal(record.artifact, source.artifact);
+    assert.equal(record.approvedBy, account);
+    assert.equal(record.sha256, source.sha256);
+    assert.equal((await worker.fetch(url + "?sha256=" + "0".repeat(64), { headers: member })).status, 404);
+    const image = await worker.fetch(url + "?sha256=" + record.sha256, { headers: member });
+    assert.equal(image.status, 200);
+    const bytes = Buffer.from(await image.arrayBuffer());
+    const png = join(dir, "approved.png"), receipt = join(dir, "approval.json");
+    writeFileSync(png, bytes);
+    writeFileSync(receipt, JSON.stringify(record));
+    const config = join(dir, "gua-qa.json");
+    execFileSync("pwsh", ["-NoProfile", "-File", join(qa, "examples/New-LocalProfile.ps1"), "-Directory", dir]);
+    const settings = JSON.parse(readFileSync(config, "utf8").replace(/^\uFEFF/, ""));
+    settings.cloud = { origin, project: project.id, runnerId: runner.id };
+    settings.profiles.desktop.test = { type: "visual", executable: join(settings.productRoot, settings.profiles.desktop.source.entryPoint),
+      arguments: [join(qa, "examples/Gua.VisualAdapter/bin/Release/net10.0/Gua.VisualAdapter.dll"), png], baseline: key };
+    writeFileSync(config, JSON.stringify(settings));
+    const cli = join(qa, "src/Gua.QA.Cli/bin/Release/net10.0/Gua.QA.Cli.dll");
+    for (const args of [["baseline", "import", "--config", config, "--profile", "desktop", "--png", png, "--approval", receipt],
+      ["run", "--config", config, "--profile", "desktop"]]) execFileSync("dotnet", [cli, ...args], { stdio: "inherit" });
+    assert.equal((await worker.fetch(url + "/" + source.artifact, { method: "DELETE", headers: member })).status, 204);
+    assert.equal((await worker.fetch(url, { headers: member })).status, 404);
+    console.log("Verified Cloud approval, retained PNG, local import, Visual match and release.");
   }
   if (process.argv.slice(4).includes("--logs")) {
     const id = readFileSync(join(dir, "log-receipt.txt"), "utf8");
