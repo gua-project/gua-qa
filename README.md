@@ -44,6 +44,8 @@ CLI がプロジェクトを Release ビルドし、テスト内に作った UI 
 
 自分のゲームを起動する場合や Cloud に結果を送る場合は、ゲーム・端末・テストを指定した `gua-qa.json` を用意します。[設定と実行例](https://github.com/gua-project/gua-qa/blob/main/docs/cli.md)
 
+**`gua-qa.json` は Git にコミットしないでください。** テスト DLL や作業ディレクトリの絶対パス、端末 ID など、Runner ごとの情報を含みます。自分のゲームでも `.gitignore` に `gua-qa.json` を追加してください。チームで設定例を共有するときは、パスや ID をサンプル値に置き換えた `gua-qa.example.json` を使えます。
+
 ## Gua Cloud と連携する
 
 1. Gua Cloud の対象プロジェクトに Runner（テストを実行するマシン）を登録し、プロジェクト ID、Runner ID、登録資格情報を取得します。
@@ -63,10 +65,12 @@ CLI がプロジェクトを Release ビルドし、テスト内に作った UI 
 
    既存の設定を使う場合は `--ui-project ./examples/Gua.UiTests` の代わりに `--profile desktop` を指定してください。
 
-`gua-qa run --config ./gua-qa.json --profile desktop` を実行すると、ローカルにも結果を保存し、Cloud の会員画面の「外部 Runner の実行履歴」で合否を確認できます。Cloud からジョブを依頼する場合は、Runner 側で次のコマンドを起動してから、会員画面で Runner とプロファイルを選びます。
+`gua-qa run --config ./gua-qa.json --profile desktop` を実行すると、ローカルにも結果を保存し、Cloud の会員画面の「外部 Runner の実行履歴」で合否を確認できます。
+
+Cloud からジョブを受ける常設 Runner では、管理者が設定をゲームのチェックアウト外に配置します。次は、Runner ユーザーの `GuaQA` ディレクトリに配置した設定で待ち受ける例です。起動後、Cloud の会員画面で Runner とプロファイルを選びます。
 
 ```powershell
-gua-qa listen --config ./gua-qa.json
+gua-qa listen --config "$HOME/GuaQA/gua-qa.json"
 ```
 
 スクリーンショットを共有したい場合は、画像を確認してから個別に送信します。[画像の送信と基準画像の承認](https://github.com/gua-project/gua-qa/blob/main/docs/cli.md#cloud-でレビューした基準画像を取り込む)

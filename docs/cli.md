@@ -4,21 +4,19 @@
 
 ## ローカルだけで試す
 
-リポジトリ直下で PowerShell 7 を開き、以下のコマンドを実行してください。この例では、ソースからパッケージを作成し、インストール済みの .NET を検証対象として起動します。サンプル生成スクリプトが実行ファイルのパス・SHA-256・端末 UUID を自動で設定します。新しいディレクトリを指定すれば、既存の設定を上書きせずに試せます。
+.NET 10 SDK と CLI を用意し、リポジトリ直下で次のコマンドを実行します。設定ファイルや Cloud アカウントの準備は不要です。[CLI の導入手順](../README.md#導入する)
 
-```powershell
-dotnet pack src/Gua.QA.Cli -c Release -o artifacts
-dotnet tool install Gua.QA.Cli --source ./artifacts --prerelease --tool-path ./artifacts/tools
-$config = ./examples/New-LocalProfile.ps1 -Directory ./artifacts/local-example
-./artifacts/tools/gua-qa validate --config $config
-./artifacts/tools/gua-qa run --config $config --profile desktop
+```sh
+gua-qa run --ui-project ./examples/Gua.UiTests
 ```
 
-`validate` は設定の形式と組み合わせを検査します。実ファイル・ハッシュ・資格情報・端末の照合は実行時に行います。`gua-qa schema` でインストール済みバージョンのスキーマを取得できます。`--version` はツールのバージョンを表示します。
+CLI がプロジェクトをビルドして UI テストを実行し、`result.json` の保存先を表示します。同じディレクトリの `ui.trx` で個々のテスト結果を確認できます。
 
 ## プロファイル
 
 設定ファイルは Runner 管理者がローカルで管理します。`listen` に渡すファイルは、ゲームのチェックアウト先とは別の、管理者が書き込める場所に置いてください。このファイルで実行ツール、アダプター、許可するルートディレクトリを指定します。秘密情報を記載する必要はありません。
+
+`gua-qa validate --config ./gua-qa.json` は設定の形式と組み合わせを検査します。実ファイル・ハッシュ・資格情報・端末の照合は実行時に行います。`gua-qa schema` でインストール済みバージョンのスキーマを取得できます。
 
 - `schemaVersion` は整数の `1` です。`productRoot` は承認済み成果物ルート、`stateDirectory` は Runner が継続して使用する作業ルートです。どちらも絶対パスを指定します。
 - `profiles` のキーが CLI と Cloud で指定するプロファイル ID です。各プロファイルで `source`、`test`、端末を指定します。`timeoutSeconds` はビルドからテスト終了までの制限時間で、既定値は300秒です。
@@ -61,11 +59,7 @@ Git の `repository` には、ローカルリポジトリの絶対パスまた�
 
 VSTest 対応のテストプロジェクトで使っている Gua.Testing のテストを、ビルド済み DLL のまま QA から実行できます。Runner ホストには .NET SDK が必要です。プロファイルには `test.type` に `ui`、`test.assembly` に DLL の絶対パス、`output` に `local` または `cloud` を指定します。テストアダプターや依存 DLL は通常のテスト実行時と同じ配置にしてください。
 
-テスト自身が UI を用意する場合は、テストプロジェクトを直接指定できます。単一のターゲットフレームワークを持つ `.csproj`、またはそのファイルが 1 つあるディレクトリを渡します。CLI が Release ビルドの出力 DLL を使ってローカルで実行し、作業ディレクトリの `artifacts/gua-qa/runs/<runId>/` に結果を保存します。
-
-```sh
-gua-qa run --ui-project ./examples/Gua.UiTests
-```
+テスト自身が UI を用意する場合は、`--ui-project` に単一のターゲットフレームワークを持つ `.csproj`、またはそのファイルが 1 つあるディレクトリを渡せます。CLI が Release ビルドの出力 DLL を使ってローカルで実行し、作業ディレクトリの `artifacts/gua-qa/runs/<runId>/` に結果を保存します。[ローカルでの実行例](#ローカルだけで試す)
 
 CLI はゲームの起動後、同じ Run の環境変数を渡して `dotnet vstest` を実行します。実ゲームを対象にする場合は、テスト側で対象ゲームの Gua コンテキストに接続します。各テストの名前や失敗理由は Run ディレクトリの `ui.trx` に保存します。`envelope.json` には全体の合否と TRX の相対パス、サイズ、SHA-256 を記録します。失敗または中断したスイート、実行件数ゼロ、TRX が生成されなかった実行は失敗として扱います。
 
@@ -73,7 +67,7 @@ CLI はゲームの起動後、同じ Run の環境変数を渡して `dotnet vs
 
 ## Cloud ジョブと iOS
 
-`gua-qa listen --config gua-qa.json` は #8 の Worker に登録済みプロファイルを渡し、ジョブを待ち受けます。GitHub の自動ジョブを許可する Git プロファイルにだけ `allowGitHubSource: true` を設定します。手動ジョブは設定済みの SHA を使います。Ctrl+C で停止できます。
+`gua-qa listen --config "$HOME/GuaQA/gua-qa.json"` は、チェックアウト外に配置した設定からプロファイルを読み込み、ジョブを待ち受けます。GitHub の自動ジョブを許可する Git プロファイルにだけ `allowGitHubSource: true` を設定します。手動ジョブは設定済みの SHA を使います。Ctrl+C で停止できます。
 
 iOS は macOS の Runner 上で、`deviceId` の代わりに `"ios": { "name": "iphone", "bundleId": "com.example.game", "mode": "launch" }` を指定します。`launch` は署名済みアプリを配置して起動します。`attach` は既存のランタイムに接続します。端末は同じ stateDirectory 内で管理します。登録情報には deviceId、endpoint、trustedIsolatedLan、expectedBuild、runtimeKeyReference を記入します。鍵の参照先には既存の macOS Keychain を使います。
 
