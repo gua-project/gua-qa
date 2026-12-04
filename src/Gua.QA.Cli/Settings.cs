@@ -60,7 +60,7 @@ internal sealed record Settings(int SchemaVersion, string ProductRoot, string St
 }
 
 internal sealed record CloudSettings(string Origin, string Project, string RunnerId);
-internal sealed record TestSpec(string Type, string? Executable = null, string[]? Arguments = null);
+internal sealed record TestSpec(string Type, string? Executable = null, string[]? Arguments = null, string? Assembly = null);
 internal sealed record IosTarget(string Name, string BundleId, string Mode = "launch");
 internal sealed record Profile(Source Source, TestSpec Test, Guid? DeviceId = null, string Output = "local", int TimeoutSeconds = 300,
     string[]? GameArguments = null, bool AllowGitHubSource = false, IosTarget? Ios = null)
@@ -75,7 +75,13 @@ internal sealed record Profile(Source Source, TestSpec Test, Guid? DeviceId = nu
             throw new InvalidDataException("Invalid registered iOS target or incompatible test.");
         if (GameArguments?.Any(a => a == null || a.Contains('\0')) == true ||
             Test.Arguments?.Any(a => a == null || a.Contains('\0')) == true) throw new InvalidDataException("Invalid argument.");
-        if (Test.Type == "process")
+        if (Test.Assembly != null)
+        {
+            if (Test.Type != "ui" || Output != "local" || Test.Executable != null || Test.Arguments != null ||
+                !Path.IsPathFullyQualified(Test.Assembly) || !Test.Assembly.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Expected a local UI test assembly with an absolute DLL path.");
+        }
+        else if (Test.Type == "process")
         {
             if (Test.Executable != null || Test.Arguments != null || Output == "cloud")
                 throw new InvalidDataException("A process test uses local output and the game's exit code.");

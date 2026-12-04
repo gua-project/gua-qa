@@ -36,13 +36,29 @@ Git の `repository` には、ローカルリポジトリの絶対パスまた�
 
 ## テスト種別と出力
 
-`test: { "type": "process" }` は起動したデスクトッププロセスの終了を待ち、終了コードを取得します。`ui`・`visual`・`playtest` では、ホストにインストールした製品アダプターの絶対パスを `test.executable`、その製品のテスト定義・オプションを `test.arguments` に配列で指定します。シナリオや画像比較条件の記法は各製品が管理します。製品との正式な統合は #13・#14・#16 で進捗を確認できます。
+`test: { "type": "process" }` は起動したデスクトッププロセスの終了を待ち、終了コードを取得します。`ui`・`visual`・`playtest` では、ホストにインストールした製品アダプターの絶対パスを `test.executable`、その製品のテスト定義・オプションを `test.arguments` に配列で指定します。シナリオや画像比較条件の記法は各製品が管理します。UI テスト DLL を直接実行する設定は次節で説明します。Visual と Playtest の統合は #14・#16 で進捗を確認できます。
 
 アダプターの作業ディレクトリは Run 専用の `stateDirectory/runs/<runId>/` です。CLI は環境変数 `GUA_QA_RUN_ID`、`GUA_QA_DEVICE_ID`、デスクトップの `GUA_QA_PROCESS_ID`、`GUA_QA_PRODUCT`、`GUA_QA_BUILD_SHA256`、`GUA_QA_COMMIT_SHA`、`GUA_QA_TRIGGER`、`GUA_QA_OUTPUT`（出力先）、`GUA_QA_OUTPUT_MODE` を渡します。アダプターの終了コードは 0〜99 で、0 が成功を表します。範囲外の値は失敗として 1 に変換します。
 
 - `output: "local"` が既定値です。テストが終了すると同ディレクトリの `result.json` に Run ID、プロファイル、テスト種別、検証済み SHA-256、コミット、テスト終了コードを保存し、そのパスを表示します。
 - `output: "cloud"` は製品アダプター用の設定です。ローカル結果を保存したうえで、アダプターが同ディレクトリに生成した `cloud-run.json` を既存の Cloud Run API に送信します。Cloud は現在、external-run v1 形式を受け付けています。runId、trigger、commitSha、終了コードには実際の実行と一致する値を指定してください。送信対象は最大16 KiB の Run メタデータです。ゲーム、ログ、スクリーンショットなどのファイルは転送しません。共通レポートと再送は #11・#12、Cloud Analytics の UI・Visual 対応は #15 で扱います。
 - `cloud` には `origin`（HTTPS）、`project`、`runnerId` を設定します。CLI からの Cloud 接続は既存の Windows Runner 資格情報ストアを使用します。ローカル出力での手動実行には Cloud 設定も資格情報も不要です。
+
+## Gua.Testing の UI テストを実行する
+
+VSTest 対応のテストプロジェクトで使っている Gua.Testing のテストを、ビルド済み DLL のまま QA から実行できます。Runner ホストには .NET SDK が必要です。プロファイルには `test.type` に `ui`、`test.assembly` に DLL の絶対パス、`output` に `local` を指定します。テストアダプターや依存 DLL は通常のテスト実行時と同じ配置にしてください。
+
+次の例では UI ホストをテスト内に作成し、ボタン操作後の表示を確認します。リポジトリ直下で通常のテストと QA 経由の実行を順に試せます。
+
+```powershell
+dotnet test examples/Gua.UiTests -c Release
+dotnet build src/Gua.QA.Cli -c Release
+$dll = './examples/Gua.UiTests/bin/Release/net10.0/Gua.UiTests.dll'
+$config = ./examples/New-LocalProfile.ps1 -Directory ./artifacts/ui-example -UiTestAssembly $dll
+dotnet run --project src/Gua.QA.Cli -c Release --no-build -- run --config $config --profile desktop
+```
+
+CLI はゲームの起動後、同じ Run の環境変数を渡して `dotnet vstest` を実行します。実ゲームを対象にする場合は、テスト側で対象ゲームの Gua コンテキストに接続します。各テストの名前や失敗理由は Run ディレクトリの `ui.trx` に保存します。`envelope.json` には全体の合否と TRX の相対パス、サイズ、SHA-256 を記録します。失敗または中断したスイート、実行件数ゼロ、TRX が生成されなかった実行は失敗として扱います。
 
 ## Cloud ジョブと iOS
 

@@ -19,6 +19,9 @@ jobs:
       - run: dotnet restore Gua.QA.slnx
       - run: dotnet build Gua.QA.slnx -c Release --no-restore
       - run: dotnet test Gua.QA.slnx -c Release --no-build
+      - name: Verify UI test assembly through the QA CLI
+        shell: pwsh
+        run: ./scripts/Test-UiAssembly.ps1
       - run: dotnet pack Gua.QA.slnx -c Release --no-build -o artifacts
       - name: Verify Phase 1 NuGet consumer and installed CLI
         shell: pwsh

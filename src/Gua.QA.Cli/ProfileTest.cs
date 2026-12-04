@@ -20,10 +20,14 @@ internal sealed class ProfileTest(Settings settings, string profileId, Profile p
             ? await session!.WaitForExitAsync(token)
             : await RunAdapterAsync(attempt, context, session?.ProcessId, directory, token);
         if (exit is < 0 or > 99) exit = 1;
+        IReadOnlyList<ArtifactReference> artifacts;
+        if (profile.Test.Assembly != null)
+            (exit, artifacts) = await UiTestAssembly.ReadResultAsync(report, exit, token);
+        else
+            artifacts = await report.ReadAdapterArtifactsAsync(token);
         var result = new { schemaVersion = 1, runId = attempt.RunId, profileId, testType = profile.Test.Type,
             commitSha = context.Product.CommitSha, sha256 = context.Product.Sha256, exitCode = exit };
         var finishedAt = DateTimeOffset.UtcNow;
-        var artifacts = await report.ReadAdapterArtifactsAsync(token);
         var environment = new ReportEnvironment(profileId, context.DeviceId,
             profile.Ios != null ? "iOS" : System.Runtime.InteropServices.RuntimeInformation.OSDescription, context.Product.Sha256);
         await report.SaveAsync(new(attempt.RunId, profile.Test.Type, environment, context.Product.CommitSha,
@@ -59,7 +63,11 @@ internal sealed class ProfileTest(Settings settings, string profileId, Profile p
     private async Task<int> RunAdapterAsync(JobAttempt attempt, Gua.Execution.ExecutionContext context, int? pid,
         string directory, CancellationToken token)
     {
-        var start = new ProcessStartInfo(profile.Test.Executable!) { UseShellExecute = false, WorkingDirectory = directory };
+        var start = profile.Test.Assembly is {} assembly
+            ? UiTestAssembly.StartInfo(assembly, directory)
+            : new ProcessStartInfo(profile.Test.Executable!);
+        start.UseShellExecute = false;
+        start.WorkingDirectory = directory;
         foreach (string argument in profile.Test.Arguments ?? []) start.ArgumentList.Add(argument);
         start.Environment["GUA_QA_RUN_ID"] = attempt.RunId;
         start.Environment["GUA_QA_DEVICE_ID"] = context.DeviceId.ToString("D");

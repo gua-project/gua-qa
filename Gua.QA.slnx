@@ -1,4 +1,7 @@
 <Solution>
+  <Folder Name="/examples/">
+    <Project Path="examples/Gua.UiTests/Gua.UiTests.csproj" />
+  </Folder>
   <Folder Name="/src/">
     <Project Path="src/Gua.Execution/Gua.Execution.csproj" />
     <Project Path="src/Gua.Execution.Godot/Gua.Execution.Godot.csproj" />
