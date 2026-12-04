@@ -17,7 +17,7 @@ internal static class Program
         gua-qa run --config <gua-qa.json> --profile <id>
         gua-qa listen --config <gua-qa.json>
         gua-qa device register|update --config <gua-qa.json> --name <name> --device <runtime-device.json>
-        gua-qa artifacts send --config <file> --run <id> --kind report|video|image --reviewed-sha256 <digest>
+        gua-qa artifacts send --config <file> --run <id> --kind report|video|image|log --reviewed-sha256 <digest>
         gua-qa baseline approve --config <file> --profile <id> --png <file> --reviewed-sha256 <digest>
         gua-qa artifacts retry --config <file>
         gua-qa --version
@@ -41,7 +41,7 @@ internal static class Program
         if (args is ["--help"] or ["-h"]) { Console.WriteLine(Usage); return 0; }
         bool deviceCommand = args is ["device", "register" or "update", "--config", _, "--name", _, "--device", _];
         bool artifactCommand = args is ["artifacts", "retry", "--config", _] or
-            ["artifacts", "send", "--config", _, "--run", _, "--kind", "report" or "video" or "image", "--reviewed-sha256", _];
+            ["artifacts", "send", "--config", _, "--run", _, "--kind", "report" or "video" or "image" or "log", "--reviewed-sha256", _];
         bool approveBaseline = args is ["baseline", "approve", "--config", _, "--profile", _, "--png", _, "--reviewed-sha256", _];
         if (!approveBaseline && !deviceCommand && !artifactCommand && args is not (["validate" or "listen", "--config", _] or ["run", "--config", _, "--profile", _]))
         {

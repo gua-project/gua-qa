@@ -111,6 +111,25 @@ public sealed partial class RunnerClientTests
     }
 
     [Fact]
+    public void ProjectsOnlySequenceAndLevelBeforeReview()
+    {
+        var raw = """[{"level":"warn","sequence":3,"message":"synthetic token"},{"sequence":7,"level":"info","message":"private path"}]"""u8.ToArray();
+        using var logs = JsonDocument.Parse(raw);
+        byte[] shareable = ShareableLog.FromGuaLogs(logs.RootElement);
+        Assert.Equal("""[{"sequence":3,"level":"warn"},{"sequence":7,"level":"info"}]"""u8.ToArray(), shareable);
+        ArtifactContent.Validate("abc", "log", shareable);
+        Assert.Throws<InvalidDataException>(() => ArtifactContent.Validate("abc", "log", raw));
+    }
+
+    [Theory]
+    [InlineData("""[{"level":"warn","sequence":1}]""")]
+    [InlineData("""[{"sequence":1,"level":"private"}]""")]
+    [InlineData("""[{"sequence":2,"level":"info"},{"sequence":1,"level":"warn"}]""")]
+    [InlineData("""[{"sequence":9007199254740992,"level":"info"}]""")]
+    public void RejectsNonCanonicalOrInvalidLog(string json) =>
+        Assert.Throws<InvalidDataException>(() => ArtifactContent.Validate("abc", "log", System.Text.Encoding.UTF8.GetBytes(json)));
+
+    [Fact]
     public void ReviewPngAllowsPixelsAndRejectsMetadataOrInvalidScanlines()
     {
         // Synthetic one-pixel grayscale PNG and a valid ancillary text chunk.

@@ -64,12 +64,12 @@ try {
   const commitSha = "a".repeat(40);
   const job = await (await post(projects + "/" + project.id + "/jobs", { requestId: randomUUID(), targetRunnerId: runner.id,
     profileId: "phase1", repository: "fixture/game", commitSha }, member, 201)).json();
-  const visualState = process.argv[4] === "--images" ? join(dir, "visual") : null;
+  const visualState = process.argv.slice(4).includes("--images") ? join(dir, "visual") : null;
   if (visualState) execFileSync("python", ["scripts/test-visual-baseline.py", "--export-diff-state", visualState],
     { cwd: qa, stdio: "inherit" });
   const fixture = join(dir, "registration.json");
   writeFileSync(fixture, JSON.stringify({ Origin: origin, Project: project.id, Runner: runner.id, Registration: runner.credential,
-    Job: job.jobId, VisualState: visualState, VideoPath: join(cloud, "cloud/fixtures/one-frame.mp4"), CertificateSha256: new X509Certificate(readFileSync(cert)).fingerprint256.replaceAll(":", ""), CommitSha: commitSha }),
+    Job: job.jobId, VerifyLog: process.argv.slice(4).includes("--logs"), VisualState: visualState, VideoPath: join(cloud, "cloud/fixtures/one-frame.mp4"), CertificateSha256: new X509Certificate(readFileSync(cert)).fingerprint256.replaceAll(":", ""), CommitSha: commitSha }),
     { mode: 0o600 });
   const child = spawn("dotnet", ["test", "tests/Gua.Cloud.Client.Tests", "-c", "Release", "--filter", "FullyQualifiedName~LocalWorkerIntegrationTests"],
     { cwd: qa, env: { ...process.env, GUA_QA_WORKER_FIXTURE: fixture }, windowsHide: true, stdio: "inherit" });
@@ -82,6 +82,15 @@ try {
     assert.equal(download.status, 200);
     assert.equal(createHash("sha256").update(Buffer.from(await download.arrayBuffer())).digest("hex"), sha256);
     console.log("Verified member download of the reviewed Visual diff.");
+  }
+  if (process.argv.slice(4).includes("--logs")) {
+    const id = readFileSync(join(dir, "log-receipt.txt"), "utf8");
+    const url = origin + "/api/v1/projects/" + project.id + "/artifacts/" + id;
+    assert.equal((await worker.fetch(url)).status, 401);
+    const download = await worker.fetch(url, { headers: member });
+    assert.equal(download.status, 200);
+    assert.equal(await download.text(), '[{"sequence":1,"level":"warn"}]');
+    console.log("Verified member download of the reviewed log without its private message.");
   }
   const attempts = await db.prepare("SELECT outcome,run_id FROM job_attempts WHERE job_id=?").bind(job.jobId).all();
   assert.equal(attempts.results.length, 1);

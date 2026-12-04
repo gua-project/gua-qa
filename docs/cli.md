@@ -106,11 +106,20 @@ gua-qa artifacts retry --config ./gua-qa.json
 ```
 
 - `report` は 4 KiB 以下の Cloud 用結果 JSON です。UTF-8 で `runId`、`status`、`reason`、`origin`、`postProcessingComplete` の順に記録します。値は Cloud の列挙値に従い、余分なフィールド、空白、改行、BOM は送信前に拒否します。
+- `log` は Gua のログの発生順とレベルを追うための JSON 配列です。Cloud スキーマ 11 以降で利用できます。各要素は `{"sequence":3,"level":"warn"}` の形式で、連番は正の整数で昇順、レベルは trace・debug・info・warn・error のいずれかです。1ファイルの上限は 1,024 件かつ 64 KiB です。本文や追加フィールドを含むファイルは送信前に拒否します。
 - `video` は 64 MiB 以下の非断片化 MP4 です。共有する映像・音声を再生し、字幕、メタデータ、映り込んだ認証情報や私有データを除いてから、確認したファイルのハッシュを指定してください。CLI はコンテナの構造を検査します。
 - `image` は Visual の実画像、期待画像、差分画像を対象とします。Cloud の画像対応版（スキーマ 10）が必要です。8 MiB 以下かつ 16,777,216 画素以下の 8 ビット PNG で、グレースケールまたは RGB（アルファ付きも可）を使用できます。テキスト等の追加チャンクとインターレースは受け付けません。画像を開いて写り込みを確認したら、`--kind image --reviewed-sha256 <確認した画像のSHA-256>` を指定します。送信時に表示された成果物 ID を使って、プロジェクトメンバーが非公開画像を取得できます。
 - `retry` は同じ接続先・プロジェクト・Runner に対して承認済みの未完了分を再送します。内容が変わったファイルは再送時の照合で拒否されます。応答を失った場合も同じ予約から再開します。再送する間は元の Run ディレクトリと成果物を保持してください。
 
-成果物の送信記録は `stateDirectory/artifact-outbox/` に保存します。Run の合否やサマリーの転送状態は個別の添付送信とは独立しています。ログはローカルに保持されます。
+成果物の送信記録は `stateDirectory/artifact-outbox/` に保存します。Run の合否やサマリーの転送状態は個別の添付送信とは独立しています。元のログ本文はローカルに保持されます。
+
+.NET アダプターでは、次のように共有用ファイルを作成できます。書き込み後に `kind: "log"`、相対パス、サイズ、SHA-256 を Run の `artifacts.json` に登録します。管理者が共有用ファイルを確認し、`artifacts send` に `--kind log` とそのハッシュを指定すると送信されます。
+
+```csharp
+using var logs = System.Text.Json.JsonDocument.Parse(context.GetLogsJson());
+var bytes = Gua.Cloud.Client.ShareableLog.FromGuaLogs(logs.RootElement);
+await File.WriteAllBytesAsync(Path.Combine(outputDirectory, "shareable-log.json"), bytes);
+```
 
 ## Visual テストの基準画像をローカルで管理する
 

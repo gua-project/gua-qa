@@ -10,6 +10,7 @@ public static class ArtifactContent
     public static int MaxBytes(string kind) => kind switch
     {
         "report" => 4096,
+        "log" => 64 * 1024,
         "image" => 8 * 1024 * 1024,
         "video" => 64 * 1024 * 1024,
         _ => throw new InvalidDataException("Unsupported Cloud artifact kind.")
@@ -26,6 +27,13 @@ public static class ArtifactContent
     public static void Validate(string runId, string kind, ReadOnlySpan<byte> bytes)
     {
         if (bytes.Length == 0 || bytes.Length > MaxBytes(kind)) throw new InvalidDataException("Invalid artifact size.");
+        if (kind == "log")
+        {
+            var entries = JsonSerializer.Deserialize<JsonElement>(bytes);
+            if (!bytes.SequenceEqual(ShareableLog.FromGuaLogs(entries)))
+                throw new InvalidDataException("Expected a canonical shareable log without message text.");
+            return;
+        }
         if (kind == "image")
         {
             if (!ReviewPng.Valid(bytes)) throw new InvalidDataException("Expected a metadata-free screenshot PNG.");

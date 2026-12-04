@@ -22,7 +22,7 @@ public sealed partial class RunnerCloudClient
         string sha256 = Convert.ToHexStringLower(SHA256.HashData(content));
         if (!sha256.Equals(approvedSha256, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Artifact changed since approval.");
-        object reservation = kind is "video" or "image"
+        object reservation = kind != "report"
             ? new { runId, kind, bytes = content.Length, sha256, reviewedForSecrets }
             : new { runId, kind, bytes = content.Length, sha256 };
         using var owner = await LockAsync(token);
