@@ -55,7 +55,7 @@ Git の `repository` には、ローカルリポジトリの絶対パスまた�
 - `output: "local"` が既定値です。テストが終了すると同ディレクトリの `result.json` に Run ID、プロファイル、テスト種別、検証済み SHA-256、コミット、テスト終了コードを保存し、そのパスを表示します。
 - `output: "cloud"` の UI・Visual テストはローカル結果を保存し、プロファイル名、ビルドのハッシュ、確認できたコミット、端末、合否を Cloud の実行履歴へ送ります。終了コード 0 は成功、1 は失敗です。テスト設定と環境の識別には SHA-256 を使います。TRX や画像の本体はローカルに保存され、画像の共有には別途レビューと送信が必要です。
 - アダプターが `cloud-run.json` を生成した場合は引き続きその結果を照合して送信します。Playtest と独自の終了コードを使うアダプターにはこのファイルが必要です。最大16 KiB の external-run v1 メタデータに、実行と一致する runId、trigger、commitSha、終了コードを指定してください。
-- `cloud` には `origin`（HTTPS）、`project`、`runnerId` を設定します。CLI からの Cloud 接続は既存の Windows Runner 資格情報ストアを使用します。ローカル出力での手動実行には Cloud 設定も資格情報も不要です。
+- `cloud` には `origin`（HTTPS）、`project`、`runnerId` を設定します。Windows の Runner では、PowerShell 7 で `Read-Host -MaskInput | gua-qa cloud-auth store --origin <origin> --project <project>` を実行して登録資格情報を保存します。同じ Windows ユーザー・接続先・プロジェクトに保存済みの資格情報は Playtest と共有されます。同じコマンドで更新できます。ローカル出力での手動実行には Cloud 設定も資格情報も不要です。
 
 ## Gua.Testing の UI テストを実行する
 
