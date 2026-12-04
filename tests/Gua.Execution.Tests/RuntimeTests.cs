@@ -24,13 +24,13 @@ public sealed class RuntimeTests
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         await using var app = builder.Build();
         app.UseWebSockets();
-        int rejected = 0, authenticated = 0;
-        var startup = new System.Diagnostics.Stopwatch();
+        // Exceed the HTTP transport's automatic retries before allowing the upgrade.
+        const int unavailableRequests = 5;
+        int requests = 0, authenticated = 0;
         app.Run(async context =>
         {
-            if (startup.Elapsed < TimeSpan.FromMilliseconds(750))
+            if (Interlocked.Increment(ref requests) <= unavailableRequests)
             {
-                Interlocked.Increment(ref rejected);
                 context.Abort();
                 return;
             }
@@ -44,9 +44,8 @@ public sealed class RuntimeTests
         });
         await app.StartAsync();
         var device = new RuntimeDevice(Guid.NewGuid(), app.Urls.Single().Replace("http://", "ws://"), true, "v1", "device/key");
-        startup.Start();
         await Assert.ThrowsAsync<InvalidDataException>(() => RuntimeConnection.ConnectAsync(device, new Keys(), true, default));
-        Assert.True(rejected > 0);
+        Assert.Equal(unavailableRequests + 1, requests);
         Assert.Equal(1, authenticated);
     }
 
