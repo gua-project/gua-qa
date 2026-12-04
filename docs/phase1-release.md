@@ -41,8 +41,16 @@ node scripts/test-local-worker.mjs ../gua-cloud 'C:/Program Files/Git/usr/bin/op
 ## nuget.org への公開
 
 1. nuget.org のパッケージ所有者が Trusted Publishing に、owner `gua-project`、repository `gua-qa`、workflow `nuget-publish.yml`、environment `release` のポリシーを設定します。GitHub のリポジトリ変数または release 環境変数 `NUGET_USER` に、このポリシーに対応する nuget.org のプロフィール名を設定します。[NuGet の設定手順](https://learn.microsoft.com/en-us/nuget/nuget-org/trusted-publishing)
-2. 公開するコミットを main にマージし、そのコミットの push CI が全 OS で成功したことを確認します。公開は手動操作です。Actions の **Publish Phase 1 NuGet prerelease** を main から実行し、`ci_run` に上記の CI の実行 ID を入力してください。
-3. ワークフローは CI の SHA・ブランチ・結果を確認し、その実行の Ubuntu 成果物から選んだ8件を再検証します。依存順に公開し、nuget.org から取得したパッケージのマニフェストと DLL・ツールの内容を元のパッケージと照合します。途中で停止した場合は同じ main コミット・CI 実行 ID を使って再実行してください。同一バージョンに別の内容が存在すると停止します。
+2. 公開するコミットを main にマージし、そのコミットに `gua-qa-vX.Y.Z` 形式のタグを付けて push します。先行版には `gua-qa-v0.1.0-alpha.1` のように接尾辞を付けます。タグから接頭辞を除いた値が8件すべてのパッケージバージョンになります。
+
+   ```sh
+   git switch main
+   git pull --ff-only
+   git tag gua-qa-v0.1.0-alpha.1
+   git push origin gua-qa-v0.1.0-alpha.1
+   ```
+
+3. ワークフローはタグのコミットを Windows・macOS・Ubuntu でビルドし、テストとパッケージからのインストールを検証します。すべて成功すると Ubuntu で作った対象8件を依存順に公開します。公開途中で停止した場合は、同じワークフローの失敗したジョブを再実行してください。すでに公開された版のマニフェストと内容が異なる場合は停止します。
 4. ワークフローの成功と公開版の取得を確認したら、Playtest の参照をこの版に固定できます。QA #10 に公開結果と対象バージョンを記録してください。
 
 ### iPhone 16 での追加確認（2026-12-04）
@@ -50,3 +58,10 @@ node scripts/test-local-worker.mjs ../gua-cloud 'C:/Program Files/Git/usr/bin/op
 macOS の QA CLI とペアリング済みの iPhone 16 で、署名済みの Little Adventurer Guild を検証しました。USB で転送したループバック WebSocket と既存の Keychain 登録を使い、QA の端末登録、起動済みゲームへの `attach`、実際のビルド識別子の照合を確認しました。同じゲームに対する読み取り専用のシナリオでは、タイトル画面の `start.visible` が真になり、`Passed / GoalSatisfied` で終了しました。
 
 QA の `launch` で署名済みアプリを再配置すると、ゲームが待ち受けを始めるまで一時的に接続を拒否することがありました。起動直後の WebSocket 接続を最大10秒の期限内で再試行する修正後、実機で再配置、起動、認証、ビルド照合、結果保存、所有プロセスの停止、予約解放を確認しました。この実機試験の通信経路は USB 転送です。Wi-Fi/WSS と本番 Cloud を経由する実機試験は別途確認が必要です。
+
+## WinGet と Homebrew の配布
+
+安定版タグを push すると、Windows x64 と macOS（arm64・x64）の自己完結型 CLI を各 OS でビルドし、起動を確認します。タグのテストと配布物の検証が通ると、GitHub Release に Windows の EXE、Mac 用アーカイブ、Homebrew formula、WinGet マニフェスト ZIP が掲載されます。先行版タグは NuGet のみを対象とします。
+
+- **Homebrew** は [gua-project/homebrew-tap](https://github.com/gua-project/homebrew-tap) の同期ジョブが最新の安定版から formula を取得します。通常は6時間以内に確認します。すぐに反映するには tap の Actions で「Sync Gua QA」を実行してください。
+- **WinGet** は [link1345/winget-pkgs](https://github.com/link1345/winget-pkgs) の版ごとのブランチから Microsoft に PR を提出します。自動提出には QA の `release` 環境に `WINGET_SUBMIT_TOKEN` を登録してください。指定 fork への書き込みと、そこから `microsoft/winget-pkgs` への PR 作成が可能なアカウントを使います。設定しない場合も Release とマニフェストは公開されます。手動提出は Python 3.11 以降と GitHub CLI を使い、同じ権限のアカウントで `gh auth login` した後、リポジトリ直下で `python scripts/submit-winget.py X.Y.Z` を実行してください。スクリプトは公開済み Release の SHA-256 を照合し、同じ版の提出を再実行した場合は既存 PR を表示します。WinGet からインストールできるのは Microsoft が採用した後です。
