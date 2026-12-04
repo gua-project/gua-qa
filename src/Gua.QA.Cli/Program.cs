@@ -12,6 +12,7 @@ namespace Gua.QA.Cli;
 internal static class Program
 {
     private const string Usage = """
+        gua-qa cloud-auth store --origin <https-origin> --project <project>
         gua-qa schema
         gua-qa validate --config <gua-qa.json>
         gua-qa run --ui-project <project-directory-or-csproj>
@@ -41,6 +42,8 @@ internal static class Program
             return 0;
         }
         if (args is ["--help"] or ["-h"]) { Console.WriteLine(Usage); return 0; }
+        if (args is ["cloud-auth", "store", "--origin", var origin, "--project", var project])
+            return await CloudAuthCommand.StoreAsync(origin, project, stop.Token);
         bool deviceCommand = args is ["device", "register" or "update", "--config", _, "--name", _, "--device", _];
         bool artifactCommand = args is ["artifacts", "retry", "--config", _] or
             ["artifacts", "send", "--config", _, "--run", _, "--kind", "report" or "video" or "image" or "log", "--reviewed-sha256", _];
