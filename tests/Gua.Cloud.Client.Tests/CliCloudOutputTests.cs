@@ -28,6 +28,7 @@ public sealed class CliCloudOutputTests
             Assert.EndsWith("/runs", request.RequestUri.AbsolutePath);
             var payload = await request.Content!.ReadFromJsonAsync<JsonElement>(token);
             Assert.Equal(runId, payload.GetProperty("runId").GetString());
+            Assert.Equal("ui", payload.GetProperty("testType").GetString());
             Assert.False(payload.TryGetProperty("entryPoint", out _));
             return new(HttpStatusCode.Created) { Content = JsonContent.Create(new { runId }) };
         }
@@ -57,7 +58,7 @@ public sealed class CliCloudOutputTests
             using var client = new RunnerCloudClient(new("https://cloud.example", "game"), "runner",
                 RunnerPermissions.SubmitRuns, new Credentials(), server, root.FullName);
             Task<JobResult> Submit() => ProfileTest.SubmitCloudRunAsync(client, root.FullName,
-                new(new("job", "attempt", "profile"), id), new VerifiedProduct("game", "game", sha, null), 0, default);
+                new(new("job", "attempt", "profile"), id), new VerifiedProduct("game", "game", sha, null), 0, default, "ui");
             if (variant == "valid")
             {
                 Assert.Equal(id, (await Submit()).RegisteredRunId);

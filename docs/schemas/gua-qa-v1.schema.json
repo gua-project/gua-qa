@@ -133,7 +133,6 @@
           "then": {
             "properties": {
               "test": {
-                "required": [ "executable" ],
                 "properties": {
                   "type": {
                     "enum": [ "ui", "visual", "playtest" ]

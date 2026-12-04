@@ -17,7 +17,7 @@ public sealed class ProfileReportTests
             var deviceId = Guid.NewGuid();
             var hash = new string('a', 64);
             var profile = new Profile(new Existing("game", "game", hash),
-                new("visual", "pwsh", ["-NoProfile", "-Command", "exit 0"]), deviceId, "cloud");
+                new("playtest", "pwsh", ["-NoProfile", "-Command", "exit 0"]), deviceId, "cloud");
             var settings = new Settings(1, root.FullName, root.FullName, new() { ["desktop"] = profile });
             var test = new ProfileTest(settings, "desktop", profile, null, cloudAssignment: true);
             // The adapter completes its test but omits the summary required for Cloud submission.

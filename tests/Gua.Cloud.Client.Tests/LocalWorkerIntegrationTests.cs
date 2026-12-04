@@ -6,6 +6,7 @@ using System.Text.Json;
 using Gua.Execution;
 using Gua.Execution.Cloud;
 using Gua.QA.Runner;
+using Gua.QA.Cli;
 using Xunit;
 
 namespace Gua.Cloud.Client.Tests;
@@ -21,7 +22,7 @@ public sealed class LocalWorkerIntegrationTests
         }
     }
     private sealed record Fixture(string Origin, string Project, string Runner, string Registration,
-        string Job, bool VerifyLog, string? VisualState, string VideoPath, string CertificateSha256, string CommitSha);
+        string Job, string? AnalyticsConfig, bool VerifyLog, string? VisualState, string VideoPath, string CertificateSha256, string CommitSha);
     private sealed class Credential(string secret) : IRunnerCredentialSource
     {
         public byte[] Read(RunnerEndpoint endpoint) => Encoding.ASCII.GetBytes(secret);
@@ -53,6 +54,27 @@ public sealed class LocalWorkerIntegrationTests
             if (f.VisualState is {} state)
             {
                 string directory = Directory.GetDirectories(Path.Combine(state, "runs")).Single();
+                if (f.AnalyticsConfig is {} configPath)
+                {
+                    var config = Settings.Read(configPath);
+                    var baseline = config.Profiles["visual"].Test.Baseline!;
+                    string expected = Directory.GetFiles(directory, "expected.png", SearchOption.AllDirectories).Single();
+                    new LocalBaselines(state, baseline).Approve(expected, Convert.ToHexStringLower(SHA256.HashData(await File.ReadAllBytesAsync(expected))));
+                    using var http = new HttpClient();
+                    foreach (string profileId in new[] { "ui", "visual" })
+                    {
+                        var testProfile = config.Profiles[profileId];
+                        var assignment = new JobAssignment("local", "local", profileId);
+                        var runId = Guid.NewGuid().ToString("N");
+                        var definition = new LocalJobProfile(f.Project, profileId, new ExecutionHost(Path.Combine(state, "devices"), config.ProductRoot),
+                            testProfile.Source.Bind(config, http), new LocalProcessDevice(testProfile.DeviceId!.Value, testProfile.GameArguments!), new StartMode.Launch(),
+                            TimeSpan.FromSeconds(60), new ProfileTest(config, profileId, testProfile, reports, false).ExecuteAsync);
+                        var outcome = await definition.Prepare(assignment)!(new(assignment, runId), CancellationToken.None);
+                        Assert.Equal(profileId == "ui" ? 0 : 1, outcome.ExitCode);
+                        Assert.Equal(runId, outcome.RegisteredRunId);
+                        if (profileId == "visual") directory = Path.Combine(state, "runs", runId);
+                    }
+                }
                 using var envelope = JsonDocument.Parse(await File.ReadAllBytesAsync(Path.Combine(directory, "envelope.json")));
                 var diff = envelope.RootElement.GetProperty("artifacts").EnumerateArray().Single(a =>
                     a.GetProperty("kind").GetString() == "image" && a.GetProperty("path").GetString()!.EndsWith("/diff.png"));
