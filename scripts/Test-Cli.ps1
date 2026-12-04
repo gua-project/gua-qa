@@ -38,16 +38,27 @@ try {
     }
     $profile.source = $existing
     $script = Join-Path $dir.FullName 'fixture adapter.ps1'
-    @"
-param([string]`$Value)
-if (`$Value -cne 'spaces & pipes |' -or !`$env:GUA_QA_PROCESS_ID -or !`$env:GUA_QA_RUN_ID) { exit 32 }
+    @'
+param([string]$Value)
+if ($Value -cne 'spaces & pipes |' -or !$env:GUA_QA_PROCESS_ID -or !$env:GUA_QA_RUN_ID) { exit 32 }
+Set-Content -LiteralPath details.txt -NoNewline -Value 'private UI details'
+$artifact = @{ runId = $env:GUA_QA_RUN_ID; kind = 'ui-tree'; path = 'details.txt'
+    bytes = (Get-Item details.txt).Length; sha256 = (Get-FileHash details.txt).Hash }
+ConvertTo-Json -InputObject @($artifact) | Set-Content artifacts.json
 exit 7
-"@ | Set-Content -LiteralPath $script
+'@ | Set-Content -LiteralPath $script
     $profile.test = @{ type = 'ui'; executable = (Get-Process -Id $PID).Path; arguments = @('-NoProfile','-File',$script,'spaces & pipes |') }
     Save
     Check 1 $run
     $runs = @(Get-ChildItem -LiteralPath $config.stateDirectory -Recurse -Filter result.json | ForEach-Object { Get-Content -Raw $_.FullName | ConvertFrom-Json })
     if (7 -notin $runs.exitCode) { throw 'Adapter exit code was lost' }
+    $uiRun = $runs | Where-Object exitCode -eq 7
+    $runDir = Join-Path $config.stateDirectory "runs/$($uiRun.runId)"
+    $envelope = Get-Content -Raw (Join-Path $runDir 'envelope.json') | ConvertFrom-Json
+    $transfer = Get-Content -Raw (Join-Path $runDir 'transfer.json') | ConvertFrom-Json
+    if ($envelope.runId -ne $uiRun.runId -or $envelope.status -ne 'failed' -or $envelope.exitCode -ne 7 -or
+        $envelope.artifacts[0].path -ne 'details.txt' -or $envelope.environment.deviceId -ne $profile.deviceId -or
+        $transfer.status -ne 'LocalOnly') { throw 'Local UI report does not match the adapter result' }
     $profile.timeoutSeconds = 1
     'Start-Sleep -Seconds 30' | Set-Content -LiteralPath $script
     Save

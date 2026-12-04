@@ -65,3 +65,17 @@ gua-qa device update --config gua-qa.json --name iphone --device runtime-device.
 | 3 | 成果物の取得・照合、起動、端末、出力、Cloud 通信などの実行エラー |
 | 4 | 利用者による中断 |
 | 5 | プロファイルの制限時間超過 |
+
+## ローカルレポート
+
+テストが終了すると、CLI は `stateDirectory/runs/<runId>/` に従来の `result.json` と共通レポート `envelope.json` を保存します。共通レポートの `schemaVersion` は 1 です。テスト種別、プロファイル、端末 ID、対象 OS、ビルドの SHA-256、開始・終了時刻（UTC）、終了コードと合否を記録します。コミットが特定できる場合は `commitSha`、Cloud から割り当てられた場合は `jobId` と `attemptId` も記録します。
+
+UI ツリー、Visual の比較画像、Playtest のトレースなどは、アダプターが `GUA_QA_OUTPUT` 内に保存します。共通レポートに参照を載せたい場合は、成果物を書き終えてから同じディレクトリに `artifacts.json` を作成します。内容は次の形式の配列です。`runId` には `GUA_QA_RUN_ID` の値を使い、`bytes` と `sha256` は実際のファイルから求めます。次の例は空のトレースファイルを表します。
+
+```json
+[{"runId":"0123456789abcdef0123456789abcdef","kind":"trace","path":"playtest/trace.jsonl","bytes":0,"sha256":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}]
+```
+
+パスは出力ディレクトリを起点とし、区切りには `/` を使います。CLI は各ファイルのサイズと SHA-256 を照合します。リンクやディレクトリ外を指す参照、内容が一致しない参照はエラーになります。マニフェストを省略すると成果物参照は空になります。
+
+転送状態は `transfer.json` で確認できます。ローカル保存のみの場合は `LocalOnly`、Cloud 送信開始時は `Pending`、受理を確認した場合は `Submitted`、送信処理が失敗した場合は `Failed` です。送信時には既存の Cloud サマリーを使用します。成果物はローカルに保存され、送信状態が変わっても記録済みの合否は保持されます。

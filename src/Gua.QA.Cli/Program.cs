@@ -81,7 +81,7 @@ internal static class Program
                     new ExecutionHost(Path.Combine(config.StateDirectory, "devices"), config.ProductRoot),
                     profile.Source.Bind(config, http), device,
                     mode, TimeSpan.FromSeconds(profile.TimeoutSeconds),
-                    new ProfileTest(config, id, profile, reporter).ExecuteAsync, profile.AllowGitHubSource);
+                    new ProfileTest(config, id, profile, reporter, args[0] == "listen").ExecuteAsync, profile.AllowGitHubSource);
             }
             if (args[0] == "listen")
             {

@@ -3,15 +3,18 @@ using System.Text.RegularExpressions;
 using System.Text.Json;
 using Gua.Cloud.Client;
 using Gua.Execution;
+using Gua.Reporting;
 using Gua.Execution.Cloud;
 
 namespace Gua.QA.Cli;
 
-internal sealed class ProfileTest(Settings settings, string profileId, Profile profile, RunnerCloudClient? reporter)
+internal sealed class ProfileTest(Settings settings, string profileId, Profile profile, RunnerCloudClient? reporter, bool cloudAssignment)
 {
     internal async Task<JobResult> ExecuteAsync(JobAttempt attempt, Gua.Execution.ExecutionContext context, CancellationToken token)
     {
-        string directory = Directory.CreateDirectory(Path.Combine(settings.StateDirectory, "runs", attempt.RunId)).FullName;
+        var report = new LocalReport(Path.Combine(settings.StateDirectory, "runs"), attempt.RunId);
+        string directory = report.DirectoryPath;
+        var startedAt = DateTimeOffset.UtcNow;
         var session = context.Session as ILaunchedProcessSession;
         int exit = profile.Test.Type == "process"
             ? await session!.WaitForExitAsync(token)
@@ -19,13 +22,38 @@ internal sealed class ProfileTest(Settings settings, string profileId, Profile p
         if (exit is < 0 or > 99) exit = 1;
         var result = new { schemaVersion = 1, runId = attempt.RunId, profileId, testType = profile.Test.Type,
             commitSha = context.Product.CommitSha, sha256 = context.Product.Sha256, exitCode = exit };
-        string stage = Path.Combine(directory, "result.json.tmp");
-        await File.WriteAllBytesAsync(stage, JsonSerializer.SerializeToUtf8Bytes(result), token);
-        File.Move(stage, Path.Combine(directory, "result.json"));
+        var finishedAt = DateTimeOffset.UtcNow;
+        var artifacts = await report.ReadAdapterArtifactsAsync(token);
+        var environment = new ReportEnvironment(profileId, context.DeviceId,
+            profile.Ios != null ? "iOS" : System.Runtime.InteropServices.RuntimeInformation.OSDescription, context.Product.Sha256);
+        await report.SaveAsync(new(attempt.RunId, profile.Test.Type, environment, context.Product.CommitSha,
+            startedAt, finishedAt, exit == 0 ? "passed" : "failed", exit, artifacts,
+            cloudAssignment ? attempt.Assignment.JobId : null, cloudAssignment ? attempt.Assignment.AttemptId : null), token);
+        string stage = Path.Combine(directory, Path.GetRandomFileName());
+        try
+        {
+            await using (var output = new FileStream(stage, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                await JsonSerializer.SerializeAsync(output, result, cancellationToken: token);
+            File.Move(stage, Path.Combine(directory, "result.json"));
+        }
+        finally { File.Delete(stage); }
         Console.WriteLine(Path.Combine(directory, "result.json"));
-        if (profile.Output == "local") return new(exit);
+        if (profile.Output == "local")
+        {
+            await report.SaveTransferAsync(TransferStatus.LocalOnly, token);
+            return new(exit);
+        }
 
-        return await SubmitCloudRunAsync(reporter!, directory, attempt, context.Product, exit, token);
+        await report.SaveTransferAsync(TransferStatus.Pending, token);
+        JobResult submitted;
+        try { submitted = await SubmitCloudRunAsync(reporter!, directory, attempt, context.Product, exit, token); }
+        catch
+        {
+            await report.SaveTransferAsync(TransferStatus.Failed, CancellationToken.None);
+            throw;
+        }
+        await report.SaveTransferAsync(TransferStatus.Submitted, CancellationToken.None);
+        return submitted;
     }
 
     private async Task<int> RunAdapterAsync(JobAttempt attempt, Gua.Execution.ExecutionContext context, int? pid,
