@@ -22,7 +22,7 @@ public sealed partial class RunnerCloudClient
         string sha256 = Convert.ToHexStringLower(SHA256.HashData(content));
         if (!sha256.Equals(approvedSha256, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Artifact changed since approval.");
-        object reservation = kind == "video"
+        object reservation = kind is "video" or "image"
             ? new { runId, kind, bytes = content.Length, sha256, reviewedForSecrets }
             : new { runId, kind, bytes = content.Length, sha256 };
         using var owner = await LockAsync(token);
@@ -40,7 +40,10 @@ public sealed partial class RunnerCloudClient
                 if (!Regex.IsMatch(upload, @"\A[A-Za-z0-9_-]+\z")) throw InvalidResponse();
                 using (var body = new ByteArrayContent(content))
                 {
-                    body.Headers.ContentType = new MediaTypeHeaderValue(kind == "video" ? "video/mp4" : "application/json");
+                    body.Headers.ContentType = new MediaTypeHeaderValue(kind switch
+                    {
+                        "video" => "video/mp4", "image" => "image/png", _ => "application/json"
+                    });
                     using var sent = await RequestAsync(HttpMethod.Put, path, upload, body, token, HttpStatusCode.NoContent);
                 }
                 break;

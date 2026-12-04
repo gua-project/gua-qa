@@ -1,4 +1,5 @@
 """Exercise local approval and real Gua.Testing.Visual comparisons in disposable Runner state."""
+import argparse
 import hashlib
 import json
 import os
@@ -21,6 +22,10 @@ def png(gray):
     return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
             + chunk(b"IDAT", zlib.compress(bytes([0, gray]))) + chunk(b"IEND", b""))
 
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--export-diff-state", type=Path, help="Copy one synthetic failed Run for the local Cloud fixture")
+options = parser.parse_args()
 
 with tempfile.TemporaryDirectory(prefix="gua-visual-") as temp:
     folder = Path(temp)
@@ -57,6 +62,7 @@ with tempfile.TemporaryDirectory(prefix="gua-visual-") as temp:
                      if a["kind"] != "approved-baseline"}
         assert set(artifacts) == set(files) | {"comparison.json"}
         assert json.loads(artifacts["comparison.json"].read_bytes())["reason"] == reason
+        return directory
 
     def approve(digest, expected=0):
         call("baseline", "approve", "--config", config, "--profile", "desktop", "--png", actual,
@@ -71,7 +77,9 @@ with tempfile.TemporaryDirectory(prefix="gua-visual-") as temp:
     approve(first)
     compare("matched", ["actual.png"], 0)
     actual.write_bytes(png(90))
-    compare("pixel_difference", ["actual.png", "expected.png", "diff.png"], 1)
+    diff_run = compare("pixel_difference", ["actual.png", "expected.png", "diff.png"], 1)
+    if options.export_diff_state:
+        shutil.copytree(diff_run, options.export_diff_state / "runs" / diff_run.name)
     approve(hashlib.sha256(actual.read_bytes()).hexdigest())
     compare("matched", ["actual.png"], 0)
     baseline["sha256"] = first

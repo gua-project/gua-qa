@@ -10,6 +10,7 @@ public static class ArtifactContent
     public static int MaxBytes(string kind) => kind switch
     {
         "report" => 4096,
+        "image" => 8 * 1024 * 1024,
         "video" => 64 * 1024 * 1024,
         _ => throw new InvalidDataException("Unsupported Cloud artifact kind.")
     };
@@ -25,6 +26,11 @@ public static class ArtifactContent
     public static void Validate(string runId, string kind, ReadOnlySpan<byte> bytes)
     {
         if (bytes.Length == 0 || bytes.Length > MaxBytes(kind)) throw new InvalidDataException("Invalid artifact size.");
+        if (kind == "image")
+        {
+            if (!ReviewPng.Valid(bytes)) throw new InvalidDataException("Expected a metadata-free screenshot PNG.");
+            return;
+        }
         if (kind == "video")
         {
             if (!ValidMovie(bytes)) throw new InvalidDataException("Expected a reviewed non-fragmented MP4.");
