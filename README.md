@@ -108,3 +108,5 @@ await worker.ListenAsync(cancellationToken);
 `stateDirectory` には再起動後も維持する Runner 専用の絶対パスを指定する。同じ登録には常に同じディレクトリを使う。Worker は初回起動前に割当と runId を記録し、完了通知前に結果を保存する。応答喪失後に同じ割当が届くと保存済み結果を再送する。起動済みで結果が残っていないジョブは `AlreadyClaimed` として二重起動を防ぐ。Cloud のキャンセル・再割当による 409、または更新できずローカルの20秒のリース予算が尽きた場合、Worker は実行をキャンセルし、端末解放を待つ。
 
 [QA #8](https://github.com/gua-project/gua-qa/issues/8) は既存 Cloud API と [#7 のクライアント](https://github.com/gua-project/gua-qa/issues/7) を利用する。[Playtest #88](https://github.com/gua-project/gua-playtest/issues/88) の GitHub 割当照合を QA 側に集約し、[Playtest #85](https://github.com/gua-project/gua-playtest/issues/85) の端末予約・配置は [#4 の実行基盤](https://github.com/gua-project/gua-qa/issues/4) を使う。Playtest の参照切替と旧実装の整理は [Playtest #91](https://github.com/gua-project/gua-playtest/issues/91)、CLI・設定ファイルへの接続は [QA #9](https://github.com/gua-project/gua-qa/issues/9) で行う。
+
+Phase 1 の先行 NuGet の対象、結合検証と公開手順は [Phase 1 の先行リリース](docs/phase1-release.md) を参照してください。

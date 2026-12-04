@@ -1,0 +1,85 @@
+name: Publish Phase 1 NuGet prerelease
+on:
+  workflow_dispatch:
+    inputs:
+      ci_run:
+        description: "Successful CI push run ID for the current main commit"
+        required: true
+        type: string
+
+permissions: {}
+concurrency:
+  group: phase1-nuget-publish
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the source of the packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_RUN: ${{ inputs.ci_run }}
+        shell: bash
+        run: |
+          [[ "$CI_RUN" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CI_RUN" |
+            jq -e --arg sha "$GITHUB_SHA" '.path == ".github/workflows/ci.yml" and .event == "push" and .head_branch == "main" and .head_sha == $sha and .conclusion == "success"'
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.ci_run }}
+          name: packages-ubuntu-latest
+          path: packed
+      - name: Recheck the exact packages selected for release
+        shell: pwsh
+        run: |
+          $version = dotnet msbuild src/Gua.Execution -getProperty:PackageVersion
+          if ($version -notmatch '^\d+\.\d+\.\d+-[0-9A-Za-z.-]+$') { throw 'Expected a prerelease version.' }
+          $null = New-Item release -ItemType Directory
+          foreach ($id in Get-Content scripts/phase1-packages.txt) {
+            Copy-Item -LiteralPath "packed/$id.$version.nupkg" release
+          }
+          ./scripts/Test-Phase1Packages.ps1 -Packages release -Version $version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phase1-release
+          path: release/*.nupkg
+          if-no-files-found: error
+          overwrite: true
+
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - uses: actions/download-artifact@v4
+        with:
+          name: phase1-release
+          path: release
+      - uses: NuGet/login@v1
+        id: login
+        with:
+          user: ${{ vars.NUGET_USER }}
+      - name: Publish verified packages in dependency order
+        shell: pwsh
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: |
+          $version = dotnet msbuild src/Gua.Execution -getProperty:PackageVersion
+          ./scripts/Publish-Phase1Packages.ps1 -Packages release -Version $version
