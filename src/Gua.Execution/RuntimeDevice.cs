@@ -1,4 +1,5 @@
 using System.Net.WebSockets;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -39,7 +40,10 @@ public sealed class RuntimeConnection : IDisposable
         http.Dispose();
     }
 
-    public static async Task<RuntimeConnection> ConnectAsync(RuntimeDevice device, IRuntimeKeyStore keys, CancellationToken token)
+    public static Task<RuntimeConnection> ConnectAsync(RuntimeDevice device, IRuntimeKeyStore keys, CancellationToken token)
+        => ConnectAsync(device, keys, false, token);
+
+    internal static async Task<RuntimeConnection> ConnectAsync(RuntimeDevice device, IRuntimeKeyStore keys, bool waitForLaunch, CancellationToken token)
     {
         var uri = device.Validate();
         var http = new HttpMessageInvoker(new SocketsHttpHandler
@@ -50,7 +54,16 @@ public sealed class RuntimeConnection : IDisposable
         var socket = new ClientWebSocket();
         try
         {
-            await socket.ConnectAsync(uri, http, ct);
+            while (true)
+            {
+                try { await socket.ConnectAsync(uri, http, ct); break; }
+                catch (WebSocketException ex) when (waitForLaunch && ListenerUnavailable(ex))
+                {
+                    socket.Dispose();
+                    await Task.Delay(TimeSpan.FromMilliseconds(250), ct);
+                    socket = new ClientWebSocket();
+                }
+            }
             byte[] key = await keys.ReadAsync(device.RuntimeKeyReference, ct);
             try
             {
@@ -80,6 +93,17 @@ public sealed class RuntimeConnection : IDisposable
             }
         }
         catch { socket.Dispose(); http.Dispose(); throw; }
+    }
+
+    // USB forwarding can accept TCP and then close it before the game opens its own listener.
+    private static bool ListenerUnavailable(Exception error)
+    {
+        for (Exception? cause = error; cause != null; cause = cause.InnerException)
+            if (cause is SocketException { SocketErrorCode: SocketError.ConnectionRefused or SocketError.ConnectionReset or SocketError.ConnectionAborted }
+                or HttpIOException { HttpRequestError: HttpRequestError.ResponseEnded }
+                or EndOfStreamException)
+                return true;
+        return false;
     }
 
     private static async Task<JsonDocument> ReceiveAsync(WebSocket socket, int limit, CancellationToken token)

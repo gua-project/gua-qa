@@ -18,6 +18,39 @@ public sealed class RuntimeTests
     }
 
     [Fact]
+    public async Task LaunchWaitsForTheListenerButChecksTheBuildOnceConnected()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        await using var app = builder.Build();
+        app.UseWebSockets();
+        int rejected = 0, authenticated = 0;
+        var startup = new System.Diagnostics.Stopwatch();
+        app.Run(async context =>
+        {
+            if (startup.Elapsed < TimeSpan.FromMilliseconds(750))
+            {
+                Interlocked.Increment(ref rejected);
+                context.Abort();
+                return;
+            }
+            using var socket = await context.WebSockets.AcceptWebSocketAsync();
+            var bytes = new byte[1024];
+            await socket.ReceiveAsync(bytes.AsMemory(), context.RequestAborted);
+            Interlocked.Increment(ref authenticated);
+            await socket.SendAsync("""{"type":"authenticated"}"""u8.ToArray().AsMemory(), WebSocketMessageType.Text, true, context.RequestAborted);
+            await socket.ReceiveAsync(bytes.AsMemory(), context.RequestAborted);
+            await socket.SendAsync("""{"id":1,"ok":true,"result":{"nodes":[]}}"""u8.ToArray().AsMemory(), WebSocketMessageType.Text, true, context.RequestAborted);
+        });
+        await app.StartAsync();
+        var device = new RuntimeDevice(Guid.NewGuid(), app.Urls.Single().Replace("http://", "ws://"), true, "v1", "device/key");
+        startup.Start();
+        await Assert.ThrowsAsync<InvalidDataException>(() => RuntimeConnection.ConnectAsync(device, new Keys(), true, default));
+        Assert.True(rejected > 0);
+        Assert.Equal(1, authenticated);
+    }
+
+    [Fact]
     public async Task RegistrationProbesBuildBeforeAtomicReplacement()
     {
         var builder = WebApplication.CreateBuilder();
