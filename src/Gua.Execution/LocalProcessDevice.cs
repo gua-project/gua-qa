@@ -7,12 +7,17 @@ public interface ILocalProcessSession : IDeviceSession
     int ProcessId { get; }
 }
 
+public interface ILaunchedProcessSession : ILocalProcessSession
+{
+    Task<int> WaitForExitAsync(CancellationToken token);
+}
+
 public sealed class LocalProcessDevice(Guid deviceId, params string[] arguments) : IDeviceProvider
 {
     public Guid DeviceId => deviceId;
     public IDeviceSession Open() => new Session(arguments);
 
-    private sealed class Session(string[] arguments) : ILocalProcessSession
+    private sealed class Session(string[] arguments) : ILaunchedProcessSession
     {
         private Process? owned;
         public int ProcessId { get; private set; }
@@ -39,6 +44,13 @@ public sealed class LocalProcessDevice(Guid deviceId, params string[] arguments)
             }
             else throw new NotSupportedException("Local attach requires a process identifier.");
             return Task.CompletedTask;
+        }
+
+        public async Task<int> WaitForExitAsync(CancellationToken token)
+        {
+            var process = owned ?? throw new InvalidOperationException("Expected a launched process.");
+            await process.WaitForExitAsync(token);
+            return process.ExitCode;
         }
 
         public async ValueTask DisposeAsync()

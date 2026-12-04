@@ -30,7 +30,8 @@ public sealed class DependencyTests
             foreach (var dependency in graph[name])
             {
                 Assert.True(graph.ContainsKey(dependency), $"Unknown project: {dependency}");
-                Assert.DoesNotContain(dependency, new[] { "Gua.QA.Runner", "Gua.QA.Cli" });
+                Assert.NotEqual("Gua.QA.Cli", dependency);
+                if (name != "Gua.QA.Cli") Assert.NotEqual("Gua.QA.Runner", dependency);
                 Visit(dependency);
             }
             active.Remove(name);

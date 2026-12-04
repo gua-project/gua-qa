@@ -1,0 +1,67 @@
+# gua-qa CLI
+
+`gua-qa` は .NET 10 のツールです。Runner 管理者が用意した `gua-qa.json` からプロファイルを選択し、成果物の取得とビルド、端末の予約、ゲームの起動、テストの実行、結果の保存を行います。[設定スキーマ v1](schemas/gua-qa-v1.schema.json) はツールにも同梱されています。
+
+## ローカルだけで試す
+
+リポジトリ直下で PowerShell 7 を開き、以下のコマンドを実行してください。この例では、ソースからパッケージを作成し、インストール済みの .NET を検証対象として起動します。サンプル生成スクリプトが実行ファイルのパス・SHA-256・端末 UUID を自動で設定します。新しいディレクトリを指定すれば、既存の設定を上書きせずに試せます。
+
+```powershell
+dotnet pack src/Gua.QA.Cli -c Release -o artifacts
+dotnet tool install Gua.QA.Cli --source ./artifacts --prerelease --tool-path ./artifacts/tools
+$config = ./examples/New-LocalProfile.ps1 -Directory ./artifacts/local-example
+./artifacts/tools/gua-qa validate --config $config
+./artifacts/tools/gua-qa run --config $config --profile desktop
+```
+
+`validate` は設定の形式と組み合わせを検査します。実ファイル・ハッシュ・資格情報・端末の照合は実行時に行います。`gua-qa schema` でインストール済みバージョンのスキーマを取得できます。`--version` はツールのバージョンを表示します。
+
+## プロファイル
+
+設定ファイルは Runner 管理者がローカルで管理します。`listen` に渡すファイルは、ゲームのチェックアウト先とは別の、管理者が書き込める場所に置いてください。このファイルで実行ツール、アダプター、許可するルートディレクトリを指定します。秘密情報を記載する必要はありません。
+
+- `schemaVersion` は整数の `1` です。`productRoot` は承認済み成果物ルート、`stateDirectory` は Runner が継続して使用する作業ルートです。どちらも絶対パスを指定します。
+- `profiles` のキーが CLI と Cloud で指定するプロファイル ID です。各プロファイルで `source`、`test`、端末を指定します。`timeoutSeconds` はビルドからテスト終了までの制限時間で、既定値は300秒です。
+- デスクトップでは `deviceId` に固定 UUID を指定し、`gameArguments` は引数の配列で渡します。iOS は後述の `ios` を使います。
+
+| source.provider | 追加の設定 |
+| --- | --- |
+| existing | `productPath` と `entryPoint` はどちらも productRoot からの相対パスです。`sha256` は起動ファイルの SHA-256 です。`commitSha` は省略できます。 |
+| ci | `archive` は ZIP ファイルの HTTPS URL です。`archiveSha256` は ZIP 全体の SHA-256 です。`entryPoint` は展開先からの相対パスです。`commitSha` は省略できます。 |
+| godot | `repository`、`trustedRef`、`commitSha` に加え、Godot の `editor` の絶対パスと `preset` を指定します。 |
+| unity | 同じ Git 設定に `editor` の絶対パスと `target`（windows64 または linux64）を指定します。Godot・Unity の `projectDirectory` は チェックアウト先からの相対パスで、既定値はリポジトリのルートです。 |
+| custom | 同じ Git 設定にローカルの `registryFile` の絶対パスと `commandId` を指定します。[コマンド登録例](../README.md#unity独自コマンドci-成果物) |
+
+Git の `repository` には、ローカルリポジトリの絶対パスまたは GitHub の HTTPS URL を指定します。`trustedRef` には refs/heads/ または refs/tags/ で始まる ref を、`commitSha` には40桁の固定 SHA を指定します。
+
+## テスト種別と出力
+
+`test: { "type": "process" }` は起動したデスクトッププロセスの終了を待ち、終了コードを取得します。`ui`・`visual`・`playtest` では、ホストにインストールした製品アダプターの絶対パスを `test.executable`、その製品のテスト定義・オプションを `test.arguments` に配列で指定します。シナリオや画像比較条件の記法は各製品が管理します。製品との正式な統合は #13・#14・#16 で進捗を確認できます。
+
+アダプターの作業ディレクトリは Run 専用の `stateDirectory/runs/<runId>/` です。CLI は環境変数 `GUA_QA_RUN_ID`、`GUA_QA_DEVICE_ID`、デスクトップの `GUA_QA_PROCESS_ID`、`GUA_QA_PRODUCT`、`GUA_QA_BUILD_SHA256`、`GUA_QA_COMMIT_SHA`、`GUA_QA_TRIGGER`、`GUA_QA_OUTPUT`（出力先）、`GUA_QA_OUTPUT_MODE` を渡します。アダプターの終了コードは 0〜99 で、0 が成功を表します。範囲外の値は失敗として 1 に変換します。
+
+- `output: "local"` が既定値です。テストが終了すると同ディレクトリの `result.json` に Run ID、プロファイル、テスト種別、検証済み SHA-256、コミット、テスト終了コードを保存し、そのパスを表示します。
+- `output: "cloud"` は製品アダプター用の設定です。ローカル結果を保存したうえで、アダプターが同ディレクトリに生成した `cloud-run.json` を既存の Cloud Run API に送信します。Cloud は現在、external-run v1 形式を受け付けています。runId、trigger、commitSha、終了コードには実際の実行と一致する値を指定してください。送信対象は最大16 KiB の Run メタデータです。ゲーム、ログ、スクリーンショットなどのファイルは転送しません。共通レポートと再送は #11・#12、Cloud Analytics の UI・Visual 対応は #15 で扱います。
+- `cloud` には `origin`（HTTPS）、`project`、`runnerId` を設定します。CLI からの Cloud 接続は既存の Windows Runner 資格情報ストアを使用します。ローカル出力での手動実行には Cloud 設定も資格情報も不要です。
+
+## Cloud ジョブと iOS
+
+`gua-qa listen --config gua-qa.json` は #8 の Worker に登録済みプロファイルを渡し、ジョブを待ち受けます。GitHub の自動ジョブを許可する Git プロファイルにだけ `allowGitHubSource: true` を設定します。手動ジョブは設定済みの SHA を使います。Ctrl+C で停止できます。
+
+iOS は macOS の Runner 上で、`deviceId` の代わりに `"ios": { "name": "iphone", "bundleId": "com.example.game", "mode": "launch" }` を指定します。`launch` は署名済みアプリを配置して起動します。`attach` は既存のランタイムに接続します。端末は同じ stateDirectory 内で管理します。登録情報には deviceId、endpoint、trustedIsolatedLan、expectedBuild、runtimeKeyReference を記入します。鍵の参照先には既存の macOS Keychain を使います。
+
+```sh
+gua-qa device register --config gua-qa.json --name iphone --device runtime-device.json
+gua-qa device update --config gua-qa.json --name iphone --device runtime-device.json
+```
+
+## CLI 終了コード
+
+| コード | 意味 |
+| --- | --- |
+| 0 | 成功 |
+| 1 | ゲームまたはテストアダプターが非ゼロのコードで終了しました。テストの終了コードは result.json で確認できます。 |
+| 2 | コマンド、設定またはプロファイル指定が不正 |
+| 3 | 成果物の取得・照合、起動、端末、出力、Cloud 通信などの実行エラー |
+| 4 | 利用者による中断 |
+| 5 | プロファイルの制限時間超過 |

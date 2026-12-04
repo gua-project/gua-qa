@@ -3,8 +3,16 @@
     <PackageId>Gua.QA.Cli</PackageId>
     <Description>Gua QA foundation: Gua.QA.Cli.</Description>
     <IsPackable>true</IsPackable>
+    <OutputType>Exe</OutputType>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>gua-qa</ToolCommandName>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../Gua.Execution/Gua.Execution.csproj" />
+    <InternalsVisibleTo Include="Gua.Cloud.Client.Tests" />
+    <EmbeddedResource Include="../../docs/schemas/gua-qa-v1.schema.json" LogicalName="gua-qa-v1.schema.json" />
+    <ProjectReference Include="../Gua.QA.Runner/Gua.QA.Runner.csproj" />
+    <ProjectReference Include="../Gua.Execution.Godot/Gua.Execution.Godot.csproj" />
+    <ProjectReference Include="../Gua.Execution.Unity/Gua.Execution.Unity.csproj" />
+    <ProjectReference Include="../Gua.Execution.Custom/Gua.Execution.Custom.csproj" />
   </ItemGroup>
 </Project>
