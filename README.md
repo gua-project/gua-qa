@@ -29,24 +29,20 @@ git clone https://github.com/gua-project/gua-qa.git
 cd gua-qa
 dotnet pack src/Gua.QA.Cli -c Release -o ./artifacts/packages
 dotnet tool install Gua.QA.Cli --source ./artifacts/packages --prerelease --tool-path ./artifacts/tools
-$qa = (Get-Command ./artifacts/tools/gua-qa).Source
+$env:PATH = (Resolve-Path ./artifacts/tools).Path + [IO.Path]::PathSeparator + $env:PATH
 ```
 
 ## 最初の UI テストを実行する
 
-リポジトリ直下で次を実行します。WinGet・Homebrew またはグローバルな .NET Tool でインストールした場合は `$qa = 'gua-qa'` と設定してください。サンプルは .NET ホストを起動し、テスト内に作った UI のボタンを押して表示が変わることを確認します。ゲームの用意や Cloud アカウントは不要です。
+.NET 10 SDK と CLI を用意し、リポジトリ直下で次のコマンドを実行します。
 
-```powershell
-dotnet build examples/Gua.UiTests -c Release
-$dll = './examples/Gua.UiTests/bin/Release/net10.0/Gua.UiTests.dll'
-$config = ./examples/New-LocalProfile.ps1 -Directory ./artifacts/first-run -UiTestAssembly $dll
-& $qa validate --config $config
-& $qa run --config $config --profile desktop
+```sh
+gua-qa run --ui-project ./examples/Gua.UiTests
 ```
 
-成功すると終了コードは `0` になり、`result.json` の保存先が表示されます。同じフォルダーの `ui.trx` で各テストの合否と失敗理由を確認できます。2回目からは同じ設定で最後の `run` コマンドを実行してください。
+CLI がプロジェクトを Release ビルドし、テスト内に作った UI のボタンを押して表示が変わることを確認します。結果は実行ごとに `artifacts/gua-qa/runs/<runId>/` に保存されます。表示された `result.json` と同じフォルダーの `ui.trx` で各テストの合否を確認できます。再実行も同じコマンドです。
 
-自分のゲームを試すときは、生成された `gua-qa.json` の `productRoot` をゲームの配置先に、`source` のパスと SHA-256 を実際のビルドに、`test.assembly` を自分の UI テスト DLL に変更します。サンプルの `gameArguments` もゲームに合わせて変更してください。画面の見た目を検証する場合は、Visual アダプターと承認済みの基準画像を使います。[設定と実行例](https://github.com/gua-project/gua-qa/blob/main/docs/cli.md)
+自分のゲームを起動する場合や Cloud に結果を送る場合は、ゲーム・端末・テストを指定した `gua-qa.json` を用意します。[設定と実行例](https://github.com/gua-project/gua-qa/blob/main/docs/cli.md)
 
 ## Gua Cloud と連携する
 
@@ -54,26 +50,23 @@ $config = ./examples/New-LocalProfile.ps1 -Directory ./artifacts/first-run -UiTe
 2. Windows の Runner で、QA を実行するユーザーの資格情報ストアに登録資格情報を保存します。PowerShell 7 で次を実行します。同じユーザー・接続先・プロジェクトで Playtest または QA から保存済みなら、この手順は省略できます。
 
    ```powershell
-   $origin = 'https://cloud.example'
    $project = 'your-project-id'
    Read-Host 'Cloud が発行した登録資格情報' -MaskInput |
-     & $qa cloud-auth store --origin $origin --project $project
+     gua-qa cloud-auth store --project $project
    ```
 
-3. `gua-qa.json` の最上位に次の `cloud` 設定を追加し、対象の UI または Visual プロファイルの `output` を `"cloud"` に変更します。接続先と ID は自分の環境の値に置き換えてください。
+3. 最初の UI テストで使ったプロジェクトに Cloud 出力を設定します。以下のコマンドは `gua-qa.json` と `desktop` プロファイルを作成します。Runner ID を自分の値に置き換えてください。
 
-```json
-"cloud": {
-  "origin": "https://cloud.example",
-  "project": "your-project-id",
-  "runnerId": "your-runner-id"
-}
-```
+   ```powershell
+   gua-qa cloud enable --ui-project ./examples/Gua.UiTests --project $project --runner-id your-runner-id
+   ```
 
-同じ `run` コマンドを実行すると、ローカルにも結果を保存し、Cloud の会員画面の「外部 Runner の実行履歴」で合否を確認できます。Cloud からジョブを依頼する場合は、Runner 側で次のコマンドを起動してから、会員画面で Runner とプロファイルを選びます。
+   既存の設定を使う場合は `--ui-project ./examples/Gua.UiTests` の代わりに `--profile desktop` を指定してください。
+
+`gua-qa run --config ./gua-qa.json --profile desktop` を実行すると、ローカルにも結果を保存し、Cloud の会員画面の「外部 Runner の実行履歴」で合否を確認できます。Cloud からジョブを依頼する場合は、Runner 側で次のコマンドを起動してから、会員画面で Runner とプロファイルを選びます。
 
 ```powershell
-& $qa listen --config $config
+gua-qa listen --config ./gua-qa.json
 ```
 
 スクリーンショットを共有したい場合は、画像を確認してから個別に送信します。[画像の送信と基準画像の承認](https://github.com/gua-project/gua-qa/blob/main/docs/cli.md#cloud-でレビューした基準画像を取り込む)

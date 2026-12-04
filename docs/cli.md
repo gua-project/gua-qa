@@ -55,23 +55,21 @@ Git の `repository` には、ローカルリポジトリの絶対パスまた�
 - `output: "local"` が既定値です。テストが終了すると同ディレクトリの `result.json` に Run ID、プロファイル、テスト種別、検証済み SHA-256、コミット、テスト終了コードを保存し、そのパスを表示します。
 - `output: "cloud"` の UI・Visual テストはローカル結果を保存し、プロファイル名、ビルドのハッシュ、確認できたコミット、端末、合否を Cloud の実行履歴へ送ります。終了コード 0 は成功、1 は失敗です。テスト設定と環境の識別には SHA-256 を使います。TRX や画像の本体はローカルに保存され、画像の共有には別途レビューと送信が必要です。
 - アダプターが `cloud-run.json` を生成した場合は引き続きその結果を照合して送信します。Playtest と独自の終了コードを使うアダプターにはこのファイルが必要です。最大16 KiB の external-run v1 メタデータに、実行と一致する runId、trigger、commitSha、終了コードを指定してください。
-- `cloud` には `origin`（HTTPS）、`project`、`runnerId` を設定します。Windows の Runner では、PowerShell 7 で `Read-Host -MaskInput | gua-qa cloud-auth store --origin <origin> --project <project>` を実行して登録資格情報を保存します。同じ Windows ユーザー・接続先・プロジェクトに保存済みの資格情報は Playtest と共有されます。同じコマンドで更新できます。ローカル出力での手動実行には Cloud 設定も資格情報も不要です。
+- `cloud` には `project` と `runnerId` を設定します。`origin` の既定値は `https://cloud.gua.orizika.com/` です。独自の HTTPS 接続先は `cloud enable` と `cloud-auth store` の両方に `--origin <origin>` で指定します。Windows の Runner では、PowerShell 7 で `Read-Host -MaskInput | gua-qa cloud-auth store --project <project>` を実行して登録資格情報を保存します。同じ Windows ユーザー・接続先・プロジェクトに保存済みの資格情報は Playtest と共有されます。同じコマンドで更新できます。ローカル出力での手動実行には Cloud 設定も資格情報も不要です。
 
 ## Gua.Testing の UI テストを実行する
 
 VSTest 対応のテストプロジェクトで使っている Gua.Testing のテストを、ビルド済み DLL のまま QA から実行できます。Runner ホストには .NET SDK が必要です。プロファイルには `test.type` に `ui`、`test.assembly` に DLL の絶対パス、`output` に `local` または `cloud` を指定します。テストアダプターや依存 DLL は通常のテスト実行時と同じ配置にしてください。
 
-次の例では UI ホストをテスト内に作成し、ボタン操作後の表示を確認します。リポジトリ直下で通常のテストと QA 経由の実行を順に試せます。
+テスト自身が UI を用意する場合は、テストプロジェクトを直接指定できます。単一のターゲットフレームワークを持つ `.csproj`、またはそのファイルが 1 つあるディレクトリを渡します。CLI が Release ビルドの出力 DLL を使ってローカルで実行し、作業ディレクトリの `artifacts/gua-qa/runs/<runId>/` に結果を保存します。
 
-```powershell
-dotnet test examples/Gua.UiTests -c Release
-dotnet build src/Gua.QA.Cli -c Release
-$dll = './examples/Gua.UiTests/bin/Release/net10.0/Gua.UiTests.dll'
-$config = ./examples/New-LocalProfile.ps1 -Directory ./artifacts/ui-example -UiTestAssembly $dll
-dotnet run --project src/Gua.QA.Cli -c Release --no-build -- run --config $config --profile desktop
+```sh
+gua-qa run --ui-project ./examples/Gua.UiTests
 ```
 
 CLI はゲームの起動後、同じ Run の環境変数を渡して `dotnet vstest` を実行します。実ゲームを対象にする場合は、テスト側で対象ゲームの Gua コンテキストに接続します。各テストの名前や失敗理由は Run ディレクトリの `ui.trx` に保存します。`envelope.json` には全体の合否と TRX の相対パス、サイズ、SHA-256 を記録します。失敗または中断したスイート、実行件数ゼロ、TRX が生成されなかった実行は失敗として扱います。
+
+既存の UI・Visual プロファイルで Cloud 出力を有効にするには `gua-qa cloud enable --profile desktop --project <project> --runner-id <runnerId>` を実行します。接続設定がある場合は `gua-qa cloud enable --profile visual` のようにプロファイル名だけ指定できます。接続設定はファイル内の Cloud 出力プロファイルで共有します。設定ファイルは既定で作業ディレクトリの `gua-qa.json` です。`--config` で別のファイルを指定できます。
 
 ## Cloud ジョブと iOS
 

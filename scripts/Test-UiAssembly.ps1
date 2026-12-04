@@ -15,4 +15,13 @@ try {
     $artifact = $envelope.artifacts[0]
     if ($envelope.testType -ne 'ui' -or $envelope.status -ne 'passed' -or $artifact.runId -ne $envelope.runId -or
         $artifact.path -ne 'ui.trx' -or $artifact.sha256 -ne (Get-FileHash $trx[0].FullName).Hash) { throw 'Invalid UI envelope' }
+    Push-Location $dir.FullName
+    try {
+        dotnet $cli run --ui-project "$PSScriptRoot/../examples/Gua.UiTests"
+        $quickResults = @(Get-ChildItem artifacts/gua-qa/runs -Recurse -Filter result.json)
+        if ($quickResults.Count -ne 1) { throw 'Expected one local UI project result' }
+        $result = Get-Content -Raw $quickResults[0].FullName | ConvertFrom-Json
+        if ($result.testType -ne 'ui' -or $result.exitCode -ne 0 -or
+            !(Test-Path (Join-Path $quickResults[0].DirectoryName 'ui.trx'))) { throw 'Invalid UI project result' }
+    } finally { Pop-Location }
 } finally { $dir.Delete($true) }

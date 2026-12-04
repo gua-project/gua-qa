@@ -59,7 +59,10 @@ internal sealed record Settings(int SchemaVersion, string ProductRoot, string St
     }
 }
 
-internal sealed record CloudSettings(string Origin, string Project, string RunnerId);
+internal sealed record CloudSettings(string Project, string RunnerId, string Origin = CloudSettings.DefaultOrigin)
+{
+    internal const string DefaultOrigin = "https://cloud.gua.orizika.com/";
+}
 internal sealed record TestSpec(string Type, string? Executable = null, string[]? Arguments = null, string? Assembly = null,
     VisualBaseline? Baseline = null);
 internal sealed record IosTarget(string Name, string BundleId, string Mode = "launch");

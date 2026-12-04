@@ -6,11 +6,13 @@ namespace Gua.Cloud.Client.Tests;
 
 public sealed class CloudAuthCommandTests
 {
-    [Fact]
-    public async Task StoreReadsPipedCredentialAndPreservesItOnInvalidInput()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task StoreReadsPipedCredentialAndPreservesItOnInvalidInput(bool specifyOrigin)
     {
         if (!OperatingSystem.IsWindows()) return;
-        const string origin = "https://cloud.example";
+        string origin = specifyOrigin ? "https://cloud.example" : "https://cloud.gua.orizika.com/";
         string project = Guid.NewGuid().ToString("N");
         var endpoint = new RunnerEndpoint(origin, project);
         var vault = new WindowsRunnerCredentials();
@@ -23,8 +25,13 @@ public sealed class CloudAuthCommandTests
                 RedirectStandardInput = true,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
-                ArgumentList = { "cloud-auth", "store", "--origin", origin, "--project", project }
+                ArgumentList = { "cloud-auth", "store", "--project", project }
             };
+            if (specifyOrigin)
+            {
+                start.ArgumentList.Insert(2, "--origin");
+                start.ArgumentList.Insert(3, origin);
+            }
             using var cli = Process.Start(start)!;
             await cli.StandardInput.BaseStream.WriteAsync(Encoding.ASCII.GetBytes(input));
             cli.StandardInput.Close();
