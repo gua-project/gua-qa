@@ -1,63 +1,46 @@
-name: Publish Phase 1 NuGet prerelease
-on:
-  workflow_dispatch:
-    inputs:
-      ci_run:
-        description: "Successful CI push run ID for the current main commit"
-        required: true
-        type: string
+name: Publish NuGet packages
 
-permissions: {}
+on:
+  push:
+    tags: ["gua-qa-v[0-9]*"]
+
+permissions:
+  contents: read
+
 concurrency:
-  group: phase1-nuget-publish
+  group: nuget-publish-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  verify:
-    if: github.ref == 'refs/heads/main'
+  version:
     runs-on: ubuntu-latest
-    permissions:
-      actions: read
-      contents: read
+    outputs:
+      version: ${{ steps.tag.outputs.version }}
     steps:
       - uses: actions/checkout@v4
-      - name: Check the source of the packages
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CI_RUN: ${{ inputs.ci_run }}
-        shell: bash
-        run: |
-          [[ "$CI_RUN" =~ ^[0-9]+$ ]]
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CI_RUN" |
-            jq -e --arg sha "$GITHUB_SHA" '.path == ".github/workflows/ci.yml" and .event == "push" and .head_branch == "main" and .head_sha == $sha and .conclusion == "success"'
-      - uses: actions/setup-dotnet@v4
         with:
-          global-json-file: global.json
-      - uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ github.token }}
-          run-id: ${{ inputs.ci_run }}
-          name: packages-ubuntu-latest
-          path: packed
-      - name: Recheck the exact packages selected for release
+          fetch-depth: 0
+      - name: Verify release commit and read version from tag
+        id: tag
         shell: pwsh
         run: |
-          $version = dotnet msbuild src/Gua.Execution -getProperty:PackageVersion
-          if ($version -notmatch '^\d+\.\d+\.\d+-[0-9A-Za-z.-]+$') { throw 'Expected a prerelease version.' }
-          $null = New-Item release -ItemType Directory
-          foreach ($id in Get-Content scripts/phase1-packages.txt) {
-            Copy-Item -LiteralPath "packed/$id.$version.nupkg" release
+          git merge-base --is-ancestor HEAD origin/main
+          if ($LASTEXITCODE) { throw 'Release tags must point to a commit on main.' }
+          $number = '(?:0|[1-9][0-9]*)'
+          $identifier = "(?:$number|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)"
+          if ($env:GITHUB_REF_NAME -cnotmatch "^gua-qa-v(?<version>$number\.$number\.$number(?:-$identifier(?:\.$identifier)*)?)$") {
+            throw 'Expected gua-qa-vX.Y.Z or gua-qa-vX.Y.Z-prerelease.'
           }
-          ./scripts/Test-Phase1Packages.ps1 -Packages release -Version $version
-      - uses: actions/upload-artifact@v4
-        with:
-          name: phase1-release
-          path: release/*.nupkg
-          if-no-files-found: error
-          overwrite: true
+          "version=$($Matches.version)" >> $env:GITHUB_OUTPUT
+
+  verify:
+    needs: version
+    uses: ./.github/workflows/ci.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
 
   publish:
-    needs: verify
+    needs: [version, verify]
     runs-on: ubuntu-latest
     environment: release
     permissions:
@@ -70,7 +53,7 @@ jobs:
           global-json-file: global.json
       - uses: actions/download-artifact@v4
         with:
-          name: phase1-release
+          name: packages-ubuntu-latest
           path: release
       - uses: NuGet/login@v1
         id: login
@@ -79,7 +62,7 @@ jobs:
       - name: Publish verified packages in dependency order
         shell: pwsh
         env:
+          QA_VERSION: ${{ needs.version.outputs.version }}
           NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
         run: |
-          $version = dotnet msbuild src/Gua.Execution -getProperty:PackageVersion
-          ./scripts/Publish-Phase1Packages.ps1 -Packages release -Version $version
+          ./scripts/Publish-Phase1Packages.ps1 -Packages release -Version $env:QA_VERSION

@@ -30,7 +30,19 @@ $config = ./examples/New-LocalProfile.ps1 -Directory ./artifacts/local-example
 | ci | `archive` は ZIP ファイルの HTTPS URL です。`archiveSha256` は ZIP 全体の SHA-256 です。`entryPoint` は展開先からの相対パスです。`commitSha` は省略できます。 |
 | godot | `repository`、`trustedRef`、`commitSha` に加え、Godot の `editor` の絶対パスと `preset` を指定します。 |
 | unity | 同じ Git 設定に `editor` の絶対パスと `target`（windows64 または linux64）を指定します。Godot・Unity の `projectDirectory` は チェックアウト先からの相対パスで、既定値はリポジトリのルートです。 |
-| custom | 同じ Git 設定にローカルの `registryFile` の絶対パスと `commandId` を指定します。[コマンド登録例](../README.md#unity独自コマンドci-成果物) |
+| custom | 同じ Git 設定にローカルの `registryFile` の絶対パスと `commandId` を指定します。レジストリには次の形式で登録します。 |
+
+独自コマンドの登録例です。ビルドツールは `GUA_BUILD_OUTPUT` が示すディレクトリにゲームを出力します。
+
+```json
+{
+  "desktop": {
+    "executable": "C:\\BuildTools\\package-game.exe",
+    "arguments": ["--configuration", "QA Desktop"],
+    "entryPoint": "Game.exe"
+  }
+}
+```
 
 Git の `repository` には、ローカルリポジトリの絶対パスまたは GitHub の HTTPS URL を指定します。`trustedRef` には refs/heads/ または refs/tags/ で始まる ref を、`commitSha` には40桁の固定 SHA を指定します。
 

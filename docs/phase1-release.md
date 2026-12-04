@@ -41,8 +41,16 @@ node scripts/test-local-worker.mjs ../gua-cloud 'C:/Program Files/Git/usr/bin/op
 ## nuget.org への公開
 
 1. nuget.org のパッケージ所有者が Trusted Publishing に、owner `gua-project`、repository `gua-qa`、workflow `nuget-publish.yml`、environment `release` のポリシーを設定します。GitHub のリポジトリ変数または release 環境変数 `NUGET_USER` に、このポリシーに対応する nuget.org のプロフィール名を設定します。[NuGet の設定手順](https://learn.microsoft.com/en-us/nuget/nuget-org/trusted-publishing)
-2. 公開するコミットを main にマージし、そのコミットの push CI が全 OS で成功したことを確認します。公開は手動操作です。Actions の **Publish Phase 1 NuGet prerelease** を main から実行し、`ci_run` に上記の CI の実行 ID を入力してください。
-3. ワークフローは CI の SHA・ブランチ・結果を確認し、その実行の Ubuntu 成果物から選んだ8件を再検証します。依存順に公開し、nuget.org から取得したパッケージのマニフェストと DLL・ツールの内容を元のパッケージと照合します。途中で停止した場合は同じ main コミット・CI 実行 ID を使って再実行してください。同一バージョンに別の内容が存在すると停止します。
+2. 公開するコミットを main にマージし、そのコミットに `gua-qa-vX.Y.Z` 形式のタグを付けて push します。先行版には `gua-qa-v0.1.0-alpha.1` のように接尾辞を付けます。タグから接頭辞を除いた値が8件すべてのパッケージバージョンになります。
+
+   ```sh
+   git switch main
+   git pull --ff-only
+   git tag gua-qa-v0.1.0-alpha.1
+   git push origin gua-qa-v0.1.0-alpha.1
+   ```
+
+3. ワークフローはタグのコミットを Windows・macOS・Ubuntu でビルドし、テストとパッケージからのインストールを検証します。すべて成功すると Ubuntu で作った対象8件を依存順に公開します。公開途中で停止した場合は、同じワークフローの失敗したジョブを再実行してください。すでに公開された版のマニフェストと内容が異なる場合は停止します。
 4. ワークフローの成功と公開版の取得を確認したら、Playtest の参照をこの版に固定できます。QA #10 に公開結果と対象バージョンを記録してください。
 
 ### iPhone 16 での追加確認（2026-12-04）
