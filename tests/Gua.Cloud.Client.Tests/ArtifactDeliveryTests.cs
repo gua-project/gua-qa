@@ -121,6 +121,10 @@ public sealed partial class RunnerClientTests
         Assert.Throws<InvalidDataException>(() => ArtifactContent.Validate("run", "image", metadata));
         byte[] excess = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAADElEQVR4nGNgGFgAAACAAAH0EuoZAAAAAElFTkSuQmCC");
         Assert.Throws<InvalidDataException>(() => ArtifactContent.Validate("run", "image", excess));
+        byte[] trailing = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAAEUlEQVR4nGMIAAAAUgBRcHJpdmF0ZeX11bIAAAAASUVORK5CYII=");
+        Assert.Throws<InvalidDataException>(() => ArtifactContent.Validate("run", "image", trailing));
+        byte[] truncated = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACUlEQVR4nGMIAAAAUgBM5JrjAAAAAElFTkSuQmCC");
+        Assert.Throws<InvalidDataException>(() => ArtifactContent.Validate("run", "image", truncated));
         png[29] ^= 1;
         Assert.Throws<InvalidDataException>(() => ArtifactContent.Validate("run", "image", png));
     }

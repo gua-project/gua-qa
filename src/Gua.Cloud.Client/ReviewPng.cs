@@ -12,13 +12,28 @@ internal static class ReviewPng
         return crc;
     }).ToArray();
 
+    // ZLibStream may read past the end marker or accept EOF before the checksum.
+    // Deliver the final input byte separately and record whether the decoder needed more.
+    private sealed class ZlibInput : MemoryStream
+    {
+        public bool ReadPastEnd { get; private set; }
+        private int Limit(int requested)
+        {
+            long remaining = Length - Position;
+            if (remaining == 0 && requested > 0) ReadPastEnd = true;
+            return remaining > 1 ? (int)Math.Min(requested, remaining - 1) : requested;
+        }
+        public override int Read(byte[] buffer, int offset, int count) => base.Read(buffer, offset, Limit(count));
+        public override int Read(Span<byte> buffer) => base.Read(buffer[..Limit(buffer.Length)]);
+    }
+
     internal static bool Valid(ReadOnlySpan<byte> png)
     {
         ReadOnlySpan<byte> signature = [137, 80, 78, 71, 13, 10, 26, 10];
         if (png.Length < 45 || !png.StartsWith(signature)) return false;
         var chunks = png[8..];
         int rowBytes = 0, height = 0;
-        using var compressed = new MemoryStream();
+        using var compressed = new ZlibInput();
         while (chunks.Length >= 12)
         {
             uint length = BinaryPrimitives.ReadUInt32BigEndian(chunks);
@@ -55,7 +70,7 @@ internal static class ReviewPng
                         if (block[i] > 4) return false;
                     decoded += count;
                 }
-                return decoded == (long)rowBytes * height;
+                return decoded == (long)rowBytes * height && compressed.Position == compressed.Length && !compressed.ReadPastEnd;
             }
             else return false;
         }
