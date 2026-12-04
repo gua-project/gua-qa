@@ -61,14 +61,10 @@ Git の `repository` には、ローカルリポジトリの絶対パスまた�
 
 VSTest 対応のテストプロジェクトで使っている Gua.Testing のテストを、ビルド済み DLL のまま QA から実行できます。Runner ホストには .NET SDK が必要です。プロファイルには `test.type` に `ui`、`test.assembly` に DLL の絶対パス、`output` に `local` または `cloud` を指定します。テストアダプターや依存 DLL は通常のテスト実行時と同じ配置にしてください。
 
-次の例では UI ホストをテスト内に作成し、ボタン操作後の表示を確認します。リポジトリ直下で通常のテストと QA 経由の実行を順に試せます。
+テスト自身が UI を用意する場合は、テストプロジェクトを直接指定できます。単一のターゲットフレームワークを持つ `.csproj`、またはそのファイルが 1 つあるディレクトリを渡します。CLI が Release ビルドの出力 DLL を使ってローカルで実行し、作業ディレクトリの `artifacts/gua-qa/runs/<runId>/` に結果を保存します。
 
-```powershell
-dotnet test examples/Gua.UiTests -c Release
-dotnet build src/Gua.QA.Cli -c Release
-$dll = './examples/Gua.UiTests/bin/Release/net10.0/Gua.UiTests.dll'
-$config = ./examples/New-LocalProfile.ps1 -Directory ./artifacts/ui-example -UiTestAssembly $dll
-dotnet run --project src/Gua.QA.Cli -c Release --no-build -- run --config $config --profile desktop
+```sh
+gua-qa run --ui-project ./examples/Gua.UiTests
 ```
 
 CLI はゲームの起動後、同じ Run の環境変数を渡して `dotnet vstest` を実行します。実ゲームを対象にする場合は、テスト側で対象ゲームの Gua コンテキストに接続します。各テストの名前や失敗理由は Run ディレクトリの `ui.trx` に保存します。`envelope.json` には全体の合否と TRX の相対パス、サイズ、SHA-256 を記録します。失敗または中断したスイート、実行件数ゼロ、TRX が生成されなかった実行は失敗として扱います。

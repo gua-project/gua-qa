@@ -14,6 +14,7 @@ internal static class Program
     private const string Usage = """
         gua-qa schema
         gua-qa validate --config <gua-qa.json>
+        gua-qa run --ui-project <project-directory-or-csproj>
         gua-qa run --config <gua-qa.json> --profile <id>
         gua-qa listen --config <gua-qa.json>
         gua-qa device register|update --config <gua-qa.json> --name <name> --device <runtime-device.json>
@@ -45,17 +46,25 @@ internal static class Program
             ["artifacts", "send", "--config", _, "--run", _, "--kind", "report" or "video" or "image" or "log", "--reviewed-sha256", _];
         bool approveBaseline = args is ["baseline", "approve", "--config", _, "--profile", _, "--png", _, "--reviewed-sha256", _] or
             ["baseline", "import", "--config", _, "--profile", _, "--png", _, "--approval", _];
-        if (!approveBaseline && !deviceCommand && !artifactCommand && args is not (["validate" or "listen", "--config", _] or ["run", "--config", _, "--profile", _]))
+        bool uiProject = args is ["run", "--ui-project", _];
+        if (!uiProject && !approveBaseline && !deviceCommand && !artifactCommand && args is not (["validate" or "listen", "--config", _] or ["run", "--config", _, "--profile", _]))
         {
             Console.Error.WriteLine(Usage);
             return 2;
         }
+        string? runProfile = args[0] == "run" ? (uiProject ? "desktop" : args[4]) : null;
         Settings config;
         try
         {
-            config = Settings.Read(args[deviceCommand || artifactCommand || approveBaseline ? 3 : 2]);
-            if (args[0] == "run" && !config.Profiles.ContainsKey(args[4])) throw new InvalidDataException("Unknown profile.");
+            config = uiProject ? await LocalUiProject.BuildAsync(args[2], stop.Token)
+                : Settings.Read(args[deviceCommand || artifactCommand || approveBaseline ? 3 : 2]);
+            if (runProfile != null && !config.Profiles.ContainsKey(runProfile)) throw new InvalidDataException("Unknown profile.");
             if ((args[0] == "listen" || artifactCommand) && config.Cloud == null) throw new InvalidDataException("Cloud settings required.");
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { return 4; }
+        catch (Exception e) when (uiProject && e is (IOException or Win32Exception or UnauthorizedAccessException))
+        {
+            Console.Error.WriteLine(e.Message); return 3;
         }
         catch (Exception e) when (e is IOException or JsonException or InvalidDataException or ArgumentException or UnauthorizedAccessException or NotSupportedException)
         {
@@ -94,7 +103,7 @@ internal static class Program
             }
             using var http = new HttpClient();
             using var reporter = config.Cloud is {} cloud && (args[0] == "listen"
-                ? config.Profiles.Values.Any(p => p.Output == "cloud") : config.Profiles[args[4]].Output == "cloud")
+                ? config.Profiles.Values.Any(p => p.Output == "cloud") : config.Profiles[runProfile!].Output == "cloud")
                 ? Connect(cloud, RunnerPermissions.SubmitRuns) : null;
             LocalJobProfile Bind(string id)
             {
@@ -116,7 +125,7 @@ internal static class Program
                 await worker.ListenAsync(stop.Token);
                 return 0;
             }
-            var selected = Bind(args[4]);
+            var selected = Bind(runProfile!);
             var assignment = new JobAssignment("local", "local", selected.Id);
             var result = await selected.Prepare(assignment)!(new(assignment, Guid.NewGuid().ToString("N")), stop.Token);
             return result.ExitCode == 0 ? 0 : 1;
