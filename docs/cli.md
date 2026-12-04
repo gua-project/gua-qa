@@ -146,3 +146,16 @@ gua-qa baseline approve --config ./gua-qa.json --profile desktop --png $png --re
 アダプターでは `GUA_QA_BASELINE_DIRECTORY` を `ScreenshotOptions.BaselineDirectory`、`GUA_QA_BASELINE_VARIANT` を `BaselineVariant`、`GUA_QA_BASELINE_NAME` を比較名として `GuaVisualAssertions.ExpectScreenshotAsync` に渡します。通常の比較では `UpdateBaselines` は既定値の false を使います。
 
 [Visual アダプターのサンプル](../examples/Gua.VisualAdapter/Program.cs) は、引数で指定した撮影済み PNG を Gua.Testing.Visual で比較し、実画像・差分画像・判定理由を Run の成果物に登録します。リポジトリ直下で `dotnet build Gua.QA.slnx -c Release`、続いて `python scripts/test-visual-baseline.py` を実行すると、一時ディレクトリで初回の欠損から承認、再比較、過去版の指定までを試せます。
+
+### Cloud でレビューした基準画像を取り込む
+
+1. Visual テストの `actual.png` を確認し、`gua-qa artifacts send` の `--kind image` と `--reviewed-sha256` を指定して送信します。出力された成果物 ID を控えます。
+2. Gua Cloud に管理者または開発者としてログインし、対象プロジェクトの「基準画像のレビュー」に成果物 ID を入力します。表示された画像と寸法を確認し、プロファイルの `baseline.name` と `baseline.environment` を入力して承認します。
+3. 同じ会員画面から承認記録を `approval.json`、画像を `baseline.png` として保存します。次のコマンドで、同じ Cloud プロジェクトを設定した Runner に取り込みます。
+
+```powershell
+gua-qa baseline import --config ./gua-qa.json --profile desktop --png ./baseline.png --approval ./approval.json
+gua-qa run --config ./gua-qa.json --profile desktop
+```
+
+CLI は承認記録のプロジェクト・基準画像名・環境名・寸法を設定と照合し、さらに PNG の寸法と SHA-256 を検証してローカルキャッシュに保存します。承認記録の取得元は操作者が確認してください。取り込み後の比較はオフラインでも実行できます。Cloud で差し替えた基準画像を使うには、新しい承認を取り込みます。プロファイルで `sha256` を固定している場合、その指定が優先されます。

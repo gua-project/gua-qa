@@ -18,6 +18,7 @@ internal static class Program
         gua-qa listen --config <gua-qa.json>
         gua-qa device register|update --config <gua-qa.json> --name <name> --device <runtime-device.json>
         gua-qa artifacts send --config <file> --run <id> --kind report|video|image|log --reviewed-sha256 <digest>
+        gua-qa baseline import --config <file> --profile <id> --png <file> --approval <json>
         gua-qa baseline approve --config <file> --profile <id> --png <file> --reviewed-sha256 <digest>
         gua-qa artifacts retry --config <file>
         gua-qa --version
@@ -42,7 +43,8 @@ internal static class Program
         bool deviceCommand = args is ["device", "register" or "update", "--config", _, "--name", _, "--device", _];
         bool artifactCommand = args is ["artifacts", "retry", "--config", _] or
             ["artifacts", "send", "--config", _, "--run", _, "--kind", "report" or "video" or "image" or "log", "--reviewed-sha256", _];
-        bool approveBaseline = args is ["baseline", "approve", "--config", _, "--profile", _, "--png", _, "--reviewed-sha256", _];
+        bool approveBaseline = args is ["baseline", "approve", "--config", _, "--profile", _, "--png", _, "--reviewed-sha256", _] or
+            ["baseline", "import", "--config", _, "--profile", _, "--png", _, "--approval", _];
         if (!approveBaseline && !deviceCommand && !artifactCommand && args is not (["validate" or "listen", "--config", _] or ["run", "--config", _, "--profile", _]))
         {
             Console.Error.WriteLine(Usage);
@@ -67,7 +69,9 @@ internal static class Program
             {
                 if (!config.Profiles.TryGetValue(args[5], out var profile) || profile.Test.Baseline == null)
                     throw new InvalidDataException("Expected a profile with a visual baseline.");
-                Console.WriteLine(new LocalBaselines(config.StateDirectory, profile.Test.Baseline).Approve(args[7], args[9]));
+                var cache = new LocalBaselines(config.StateDirectory, profile.Test.Baseline);
+                string digest = args[1] == "import" ? cache.ReviewedDigest(args[9], config.Cloud?.Project) : args[9];
+                Console.WriteLine(cache.Approve(args[7], digest));
                 return 0;
             }
             if (artifactCommand)

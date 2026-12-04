@@ -74,7 +74,19 @@ with tempfile.TemporaryDirectory(prefix="gua-visual-") as temp:
     baseline["width"] = 2
     approve(first, expected=3)
     baseline["width"] = 1
-    approve(first)
+    receipt = folder / "approval.json"
+    settings["cloud"] = {"origin": "https://fixture.example", "project": "visual", "runnerId": "fixture"}
+    record = {**baseline, "project": "visual", "artifact": "987f1758-39f7-41b1-a592-513454b4289b",
+              "approvedBy": "reviewer", "approvedAt": 1, "runId": "capture", "sha256": first}
+    def import_record(data, expected):
+        receipt.write_text(json.dumps(data), encoding="utf-8")
+        call("baseline", "import", "--config", config, "--profile", "desktop", "--png", actual,
+             "--approval", receipt, expected=expected)
+
+    for mismatch in [{"project": "another"}, {"environment": "another"}, {"sha256": "0" * 64}]:
+        import_record({**record, **mismatch}, 3)
+    compare("baseline_missing", ["actual.png"], 1)
+    import_record(record, 0)
     compare("matched", ["actual.png"], 0)
     actual.write_bytes(png(90))
     diff_run = compare("pixel_difference", ["actual.png", "expected.png", "diff.png"], 1)

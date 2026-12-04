@@ -25,6 +25,23 @@ internal sealed class LocalBaselines(string stateDirectory, VisualBaseline basel
         return Path.Combine(stateDirectory, "baselines", Convert.ToHexStringLower(SHA256.HashData(key)));
     }
 
+    private sealed record Approval(string Project, string Name, string Environment, int Width, int Height,
+        string Artifact, string ApprovedBy, long ApprovedAt, string Sha256, string RunId);
+
+    internal string ReviewedDigest(string path, string? project)
+    {
+        using var file = File.OpenRead(path);
+        if (file.Length > 16384) throw new InvalidDataException("Approval exceeds 16 KiB.");
+        var approval = JsonSerializer.Deserialize<Approval>(file, Settings.Json);
+        if (project == null || approval == null || approval.Project != project ||
+            approval.Name != baseline.Name || approval.Environment != baseline.Environment ||
+            approval.Width != baseline.Width || approval.Height != baseline.Height ||
+            !Guid.TryParse(approval.Artifact, out _) || string.IsNullOrWhiteSpace(approval.ApprovedBy) ||
+            string.IsNullOrWhiteSpace(approval.RunId) || approval.ApprovedAt <= 0)
+            throw new InvalidDataException("Approval must match the configured Cloud project and baseline.");
+        return approval.Sha256;
+    }
+
     internal string Approve(string png, string reviewedDigest)
     {
         Settings.Hash(reviewedDigest, 64);
