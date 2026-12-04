@@ -111,6 +111,25 @@ public sealed partial class RunnerClientTests
     }
 
     [Fact]
+    public void ReviewPngAllowsPixelsAndRejectsMetadataOrInvalidScanlines()
+    {
+        // Synthetic one-pixel grayscale PNG and a valid ancillary text chunk.
+        byte[] png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGMIAAAAUgBR9yHZtwAAAABJRU5ErkJggg==");
+        byte[] text = Convert.FromBase64String("AAAADXRFWHRvd25lcgBwcml2YXRl5aXH4A==");
+        ArtifactContent.Validate("run", "image", png);
+        byte[] metadata = [.. png[..^12], .. text, .. png[^12..]];
+        Assert.Throws<InvalidDataException>(() => ArtifactContent.Validate("run", "image", metadata));
+        byte[] excess = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAADElEQVR4nGNgGFgAAACAAAH0EuoZAAAAAElFTkSuQmCC");
+        Assert.Throws<InvalidDataException>(() => ArtifactContent.Validate("run", "image", excess));
+        byte[] trailing = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAAEUlEQVR4nGMIAAAAUgBRcHJpdmF0ZeX11bIAAAAASUVORK5CYII=");
+        Assert.Throws<InvalidDataException>(() => ArtifactContent.Validate("run", "image", trailing));
+        byte[] truncated = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACUlEQVR4nGMIAAAAUgBM5JrjAAAAAElFTkSuQmCC");
+        Assert.Throws<InvalidDataException>(() => ArtifactContent.Validate("run", "image", truncated));
+        png[29] ^= 1;
+        Assert.Throws<InvalidDataException>(() => ArtifactContent.Validate("run", "image", png));
+    }
+
+    [Fact]
     public async Task RejectsUnapprovedOrPrivateContentBeforeAnyRequest()
     {
         using var client = Client(RunnerPermissions.SubmitRuns, _ => throw new InvalidOperationException("Unexpected request"));

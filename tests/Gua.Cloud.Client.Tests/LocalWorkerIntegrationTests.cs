@@ -21,7 +21,7 @@ public sealed class LocalWorkerIntegrationTests
         }
     }
     private sealed record Fixture(string Origin, string Project, string Runner, string Registration,
-        string Job, string VideoPath, string CertificateSha256, string CommitSha);
+        string Job, string? VisualState, string VideoPath, string CertificateSha256, string CommitSha);
     private sealed class Credential(string secret) : IRunnerCredentialSource
     {
         public byte[] Read(RunnerEndpoint endpoint) => Encoding.ASCII.GetBytes(secret);
@@ -50,6 +50,18 @@ public sealed class LocalWorkerIntegrationTests
                 }, root.FullName);
             using var jobs = Connect(RunnerPermissions.WorkJobs);
             using var reports = Connect(RunnerPermissions.SubmitRuns);
+            if (f.VisualState is {} state)
+            {
+                string directory = Directory.GetDirectories(Path.Combine(state, "runs")).Single();
+                using var envelope = JsonDocument.Parse(await File.ReadAllBytesAsync(Path.Combine(directory, "envelope.json")));
+                var diff = envelope.RootElement.GetProperty("artifacts").EnumerateArray().Single(a =>
+                    a.GetProperty("kind").GetString() == "image" && a.GetProperty("path").GetString()!.EndsWith("/diff.png"));
+                string sha256 = diff.GetProperty("sha256").GetString()!;
+                var outbox = new Gua.Reporting.Cloud.ArtifactOutbox(state, reports);
+                string id = await outbox.SendReviewedAsync(Path.GetFileName(directory), "image", sha256);
+                Assert.Equal(id, await outbox.SendReviewedAsync(Path.GetFileName(directory), "image", sha256));
+                await File.WriteAllBytesAsync(Path.Combine(state, "image-receipt.json"), JsonSerializer.SerializeToUtf8Bytes(new { id, sha256 }));
+            }
             Assert.Equal(f.Runner, (await jobs.GetSelfAsync()).Id);
             await Assert.ThrowsAsync<UnauthorizedAccessException>(() => reports.ClaimAsync(JsonSerializer.SerializeToElement(new { })));
             var exe = new FileInfo(Path.Combine(System.Runtime.InteropServices.RuntimeEnvironment.GetRuntimeDirectory(),
