@@ -10,6 +10,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Gua.Cloud.Client.Tests" />
     <EmbeddedResource Include="../../docs/schemas/gua-qa-v1.schema.json" LogicalName="gua-qa-v1.schema.json" />
+    <ProjectReference Include="../Gua.Reporting.Cloud/Gua.Reporting.Cloud.csproj" />
     <ProjectReference Include="../Gua.Reporting/Gua.Reporting.csproj" />
     <ProjectReference Include="../Gua.QA.Runner/Gua.QA.Runner.csproj" />
     <ProjectReference Include="../Gua.Execution.Godot/Gua.Execution.Godot.csproj" />

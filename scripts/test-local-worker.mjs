@@ -66,7 +66,7 @@ try {
     profileId: "phase1", repository: "fixture/game", commitSha }, member, 201)).json();
   const fixture = join(dir, "registration.json");
   writeFileSync(fixture, JSON.stringify({ Origin: origin, Project: project.id, Runner: runner.id, Registration: runner.credential,
-    Job: job.jobId, CertificateSha256: new X509Certificate(readFileSync(cert)).fingerprint256.replaceAll(":", ""), CommitSha: commitSha }),
+    Job: job.jobId, VideoPath: join(cloud, "cloud/fixtures/one-frame.mp4"), CertificateSha256: new X509Certificate(readFileSync(cert)).fingerprint256.replaceAll(":", ""), CommitSha: commitSha }),
     { mode: 0o600 });
   const child = spawn("dotnet", ["test", "tests/Gua.Cloud.Client.Tests", "-c", "Release", "--filter", "FullyQualifiedName~LocalWorkerIntegrationTests"],
     { cwd: qa, env: { ...process.env, GUA_QA_WORKER_FIXTURE: fixture }, windowsHide: true, stdio: "inherit" });

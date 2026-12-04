@@ -5,6 +5,7 @@ using Gua.Cloud.Client;
 using Gua.Execution;
 using Gua.Execution.Cloud;
 using Gua.QA.Runner;
+using Gua.Reporting.Cloud;
 
 namespace Gua.QA.Cli;
 
@@ -16,6 +17,8 @@ internal static class Program
         gua-qa run --config <gua-qa.json> --profile <id>
         gua-qa listen --config <gua-qa.json>
         gua-qa device register|update --config <gua-qa.json> --name <name> --device <runtime-device.json>
+        gua-qa artifacts send --config <file> --run <id> --kind report|video --reviewed-sha256 <digest>
+        gua-qa artifacts retry --config <file>
         gua-qa --version
         """;
 
@@ -36,7 +39,9 @@ internal static class Program
         }
         if (args is ["--help"] or ["-h"]) { Console.WriteLine(Usage); return 0; }
         bool deviceCommand = args is ["device", "register" or "update", "--config", _, "--name", _, "--device", _];
-        if (!deviceCommand && args is not (["validate" or "listen", "--config", _] or ["run", "--config", _, "--profile", _]))
+        bool artifactCommand = args is ["artifacts", "retry", "--config", _] or
+            ["artifacts", "send", "--config", _, "--run", _, "--kind", "report" or "video", "--reviewed-sha256", _];
+        if (!deviceCommand && !artifactCommand && args is not (["validate" or "listen", "--config", _] or ["run", "--config", _, "--profile", _]))
         {
             Console.Error.WriteLine(Usage);
             return 2;
@@ -44,9 +49,9 @@ internal static class Program
         Settings config;
         try
         {
-            config = Settings.Read(args[deviceCommand ? 3 : 2]);
+            config = Settings.Read(args[deviceCommand || artifactCommand ? 3 : 2]);
             if (args[0] == "run" && !config.Profiles.ContainsKey(args[4])) throw new InvalidDataException("Unknown profile.");
-            if (args[0] == "listen" && config.Cloud == null) throw new InvalidDataException("listen requires cloud settings.");
+            if ((args[0] == "listen" || artifactCommand) && config.Cloud == null) throw new InvalidDataException("Cloud settings required.");
         }
         catch (Exception e) when (e is IOException or JsonException or InvalidDataException or ArgumentException or UnauthorizedAccessException or NotSupportedException)
         {
@@ -56,6 +61,14 @@ internal static class Program
 
         try
         {
+            if (artifactCommand)
+            {
+                using var client = Connect(config.Cloud!, RunnerPermissions.SubmitRuns);
+                var outbox = new ArtifactOutbox(config.StateDirectory, client);
+                if (args[1] == "retry") await outbox.RetryAsync(stop.Token);
+                else Console.WriteLine(await outbox.SendReviewedAsync(args[5], args[7], args[9], stop.Token));
+                return 0;
+            }
             var keys = new MacRuntimeKeyStore();
             var registry = new DeviceRegistry(Path.Combine(config.StateDirectory, "registered-devices"), keys);
             if (deviceCommand)
