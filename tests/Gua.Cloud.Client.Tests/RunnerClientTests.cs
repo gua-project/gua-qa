@@ -6,7 +6,7 @@ using Xunit;
 
 namespace Gua.Cloud.Client.Tests;
 
-public sealed class RunnerClientTests : IDisposable
+public sealed partial class RunnerClientTests : IDisposable
 {
     private readonly DirectoryInfo locks = Directory.CreateTempSubdirectory();
     private readonly RunnerEndpoint endpoint = new("https://cloud.example", "project");

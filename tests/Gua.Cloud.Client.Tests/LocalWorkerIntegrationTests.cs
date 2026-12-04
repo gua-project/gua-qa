@@ -21,7 +21,7 @@ public sealed class LocalWorkerIntegrationTests
         }
     }
     private sealed record Fixture(string Origin, string Project, string Runner, string Registration,
-        string Job, string CertificateSha256, string CommitSha);
+        string Job, string VideoPath, string CertificateSha256, string CommitSha);
     private sealed class Credential(string secret) : IRunnerCredentialSource
     {
         public byte[] Read(RunnerEndpoint endpoint) => Encoding.ASCII.GetBytes(secret);
@@ -66,13 +66,22 @@ public sealed class LocalWorkerIntegrationTests
                     var runId = attempt.RunId;
                     var status = "Passed";
                     var reason = "GoalSatisfied";
+                    var result = new { runId, status, reason, origin = "Condition", postProcessingComplete = true };
+                    var summary = JsonSerializer.SerializeToUtf8Bytes(result);
+                    var sha = Convert.ToHexStringLower(SHA256.HashData(summary));
                     var run = JsonSerializer.SerializeToElement(new { schemaVersion = 1, runId, trigger = "manual",
                         buildId = "fixture", commitSha = context.Product.CommitSha, scenarioId = "phase1", definitionVersion = "1",
                         scenarioSha256 = digest.ToLowerInvariant(), environmentSha256 = digest.ToLowerInvariant(),
                         device = new { id = "desktop", os = "Windows" },
-                        result = new { runId, status, reason, origin = "Condition", postProcessingComplete = true },
+                        result,
                         cli = new { runId, status, reason, exitCode = exit, postProcessingComplete = true },
-                        connection = "ready", report = (object?)null });
+                        connection = "ready", report = new { sha256 = sha, bytes = summary.Length } });
+                    var id = await reports.UploadArtifactAsync(runId, "report", summary, sha, true, ct);
+                    Assert.Equal(id, await reports.UploadArtifactAsync(runId, "report", summary, sha, true, ct));
+                    byte[] video = await File.ReadAllBytesAsync(f.VideoPath, ct);
+                    var movie = await reports.UploadArtifactAsync(runId, "video", video,
+                        Convert.ToHexStringLower(SHA256.HashData(video)), true, ct);
+                    Assert.NotEqual(id, movie);
                     await reports.SubmitRunAsync(run, ct);
                     return new(exit, runId);
                 });

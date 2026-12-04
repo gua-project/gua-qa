@@ -15,7 +15,7 @@ public enum RunnerPermissions { None = 0, SubmitRuns = 1, WorkJobs = 2 }
 
 public sealed record RunnerIdentity(string Id, string Project, string Name);
 
-public sealed class RunnerCloudClient : IDisposable
+public sealed partial class RunnerCloudClient : IDisposable
 {
     private readonly RunnerEndpoint endpoint;
     private readonly string? runnerId;
@@ -143,7 +143,7 @@ public sealed class RunnerCloudClient : IDisposable
     {
         using var request = new HttpRequestMessage(method, path);
         request.Headers.TryAddWithoutValidation("Authorization", "Bearer " + bearer);
-        if (body != null) request.Content = JsonContent.Create(body);
+        if (body != null) request.Content = body as HttpContent ?? JsonContent.Create(body);
         var reply = await http.SendAsync(request, token);
         if (accepted.Contains(reply.StatusCode)) return reply;
         var status = reply.StatusCode;

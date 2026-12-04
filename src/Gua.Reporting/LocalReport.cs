@@ -55,24 +55,30 @@ public sealed class LocalReport
         {
             if (artifact is null || artifact.RunId != RunId || string.IsNullOrWhiteSpace(artifact.Kind) ||
                 !paths.Add(artifact.Path)) throw new InvalidDataException("Invalid artifact reference.");
-            string path = DirectoryPath;
-            foreach (var segment in artifact.Path.Split('/'))
-            {
-                if (segment.Length == 0 || segment.EndsWith('.') || segment.EndsWith(' ') ||
-                    segment.IndexOfAny(['\\', ':', '*', '?', '"', '<', '>', '|']) >= 0 || segment.Any(char.IsControl) ||
-                    Regex.IsMatch(segment, @"\A(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(\.|$)", RegexOptions.IgnoreCase))
-                    throw new InvalidDataException("Invalid relative artifact path.");
-                path = Path.Combine(path, segment);
-                RejectLink(path);
-            }
-            if (artifact.Path.Equals("transfer.json", StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("Transfer state cannot be a result artifact.");
-            using var input = File.OpenRead(path);
+            using var input = OpenArtifact(artifact.Path);
             if (input.Length != artifact.Bytes || !Convert.ToHexString(await SHA256.HashDataAsync(input, token))
                 .Equals(artifact.Sha256, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Artifact content does not match its reference.");
         }
         await WriteAsync("envelope.json", envelope, false, token);
+    }
+
+    public FileStream OpenArtifact(string relativePath)
+    {
+        RejectLink(DirectoryPath);
+        string path = DirectoryPath;
+        foreach (var segment in relativePath.Split('/'))
+        {
+            if (segment.Length == 0 || segment.EndsWith('.') || segment.EndsWith(' ') ||
+                segment.IndexOfAny(['\\', ':', '*', '?', '"', '<', '>', '|']) >= 0 || segment.Any(char.IsControl) ||
+                Regex.IsMatch(segment, @"\A(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(\.|$)", RegexOptions.IgnoreCase))
+                throw new InvalidDataException("Invalid relative artifact path.");
+            path = Path.Combine(path, segment);
+            RejectLink(path);
+        }
+        if (relativePath.Equals("transfer.json", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Transfer state cannot be a result artifact.");
+        return File.OpenRead(path);
     }
 
     public async Task<IReadOnlyList<ArtifactReference>> ReadAdapterArtifactsAsync(CancellationToken token = default)

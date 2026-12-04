@@ -95,3 +95,18 @@ UI ツリー、Visual の比較画像、Playtest のトレースなどは、ア�
 パスは出力ディレクトリを起点とし、区切りには `/` を使います。CLI は各ファイルのサイズと SHA-256 を照合します。リンクやディレクトリ外を指す参照、内容が一致しない参照はエラーになります。マニフェストを省略すると成果物参照は空になります。
 
 転送状態は `transfer.json` で確認できます。ローカル保存のみの場合は `LocalOnly`、Cloud 送信開始時は `Pending`、受理を確認した場合は `Submitted`、送信処理が失敗した場合は `Failed` です。送信時には既存の Cloud サマリーを使用します。成果物はローカルに保存され、送信状態が変わっても記録済みの合否は保持されます。
+
+## 承認済みの成果物を Cloud に送る
+
+管理者がファイルの内容と送信先を確認した後、Run の `envelope.json` に記録された `runId`、成果物の `kind` と `sha256` を指定して送信します。設定の `cloud` に登録済みの接続先、プロジェクト、Runner ID が必要です。送信に成功すると Cloud の成果物 ID を表示します。
+
+```powershell
+gua-qa artifacts send --config ./gua-qa.json --run <runId> --kind report --reviewed-sha256 <sha256>
+gua-qa artifacts retry --config ./gua-qa.json
+```
+
+- `report` は 4 KiB 以下の Cloud 用結果 JSON です。UTF-8 で `runId`、`status`、`reason`、`origin`、`postProcessingComplete` の順に記録します。値は Cloud の列挙値に従い、余分なフィールド、空白、改行、BOM は送信前に拒否します。
+- `video` は 64 MiB 以下の非断片化 MP4 です。共有する映像・音声を再生し、字幕、メタデータ、映り込んだ認証情報や私有データを除いてから、確認したファイルのハッシュを指定してください。CLI はコンテナの構造を検査します。
+- `retry` は同じ接続先・プロジェクト・Runner に対して承認済みの未完了分を再送します。内容が変わったファイルは再送時の照合で拒否されます。応答を失った場合も同じ予約から再開します。再送する間は元の Run ディレクトリと成果物を保持してください。
+
+成果物の送信記録は `stateDirectory/artifact-outbox/` に保存します。Run の合否やサマリーの転送状態は個別の添付送信とは独立しています。現行の Cloud API で扱えないログや画像はローカルに保持されます。
