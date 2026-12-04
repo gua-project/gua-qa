@@ -133,6 +133,7 @@
           "then": {
             "properties": {
               "test": {
+                "required": [ "executable" ],
                 "properties": {
                   "type": {
                     "enum": [ "ui", "visual", "playtest" ]
@@ -214,6 +215,15 @@
             }
           },
           "required": [ "type", "executable" ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": { "const": "ui" },
+            "assembly": { "type": "string", "pattern": "[.][dD][lL][lL]$" }
+          },
+          "required": [ "type", "assembly" ]
         }
       ]
     },

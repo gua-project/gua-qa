@@ -1,5 +1,5 @@
 # Creates a local-only gua-qa.json for the installed .NET host. No game or Cloud account is required.
-param([Parameter(Mandatory)][string]$Directory)
+param([Parameter(Mandatory)][string]$Directory, [string]$UiTestAssembly)
 $ErrorActionPreference = 'Stop'
 $folder = [IO.Directory]::CreateDirectory($Directory).FullName
 $path = Join-Path $folder 'gua-qa.json'
@@ -18,6 +18,10 @@ $config = @{
             output = 'local'
         }
     }
+}
+if ($UiTestAssembly) {
+    $assembly = Get-Item -LiteralPath $UiTestAssembly -ErrorAction Stop
+    $config.profiles.desktop.test = @{ type = 'ui'; assembly = $assembly.FullName }
 }
 $file = [IO.File]::Open($path, [IO.FileMode]::CreateNew)
 try {
