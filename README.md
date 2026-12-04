@@ -22,7 +22,7 @@ dotnet pack Gua.QA.slnx -c Release -o artifacts
 - `Gua.Cloud.Client`: independent library
 - `Gua.Execution.Cloud`: `Gua.Execution`, `Gua.Cloud.Client`
 - `Gua.QA.Runner`: `Gua.Execution`, `Gua.Execution.Cloud`
-- `Gua.QA.Cli`: .NET tool combining `Gua.QA.Runner` with the Godot, Unity and Custom providers
+- `Gua.QA.Cli`: .NET tool combining `Gua.QA.Runner` with `Gua.Reporting` and the Godot, Unity and Custom providers
 - `Gua.Reporting`: independent library
 - `Gua.Reporting.Cloud`: `Gua.Reporting`, `Gua.Cloud.Client`
 

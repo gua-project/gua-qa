@@ -15,5 +15,6 @@
     <Project Path="tests/Gua.Cloud.Client.Tests/Gua.Cloud.Client.Tests.csproj" />
     <Project Path="tests/Gua.Execution.Tests/Gua.Execution.Tests.csproj" />
     <Project Path="tests/Gua.QA.Architecture.Tests/Gua.QA.Architecture.Tests.csproj" />
+    <Project Path="tests/Gua.Reporting.Tests/Gua.Reporting.Tests.csproj" />
   </Folder>
 </Solution>
