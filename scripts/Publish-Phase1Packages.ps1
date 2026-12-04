@@ -2,13 +2,13 @@ param([Parameter(Mandatory)][string]$Packages, [Parameter(Mandatory)][string]$Ve
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 
-# NuGet.org adds a repository signature. Compare the manifest and all shipped lib/tool files
+# NuGet.org adds a repository signature. Compare the README, manifest and all shipped lib/tool files
 # when resuming a partial release, before treating an existing version as this release.
 function Get-Payload($Path) {
     $archive = [IO.Compression.ZipFile]::OpenRead($Path)
     try {
         foreach ($entry in ($archive.Entries | Sort-Object FullName)) {
-            if ($entry.FullName -match '(^[^/]+\.nuspec$|^(?:lib|tools)/.+[^/]$)') {
+            if ($entry.FullName -match '(^README\.md$|^[^/]+\.nuspec$|^(?:lib|tools)/.+[^/]$)') {
                 $stream = $entry.Open()
                 try { "$($entry.FullName) $([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream)))" }
                 finally { $stream.Dispose() }

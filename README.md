@@ -1,5 +1,7 @@
 # Gua QA
 
+> **0.1.0-alpha.1 について**　このリリースは完全に未完成で、動作しません。
+
 Shared execution and reporting infrastructure for the Gua ecosystem. .NET 10 / MIT.
 
 ## Development
