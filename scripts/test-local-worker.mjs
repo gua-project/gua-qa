@@ -5,13 +5,14 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, randomUUID, X509Certificate } from "node:crypto";
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:https";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+const browserReview = process.argv.slice(4).includes("--browser");
 const cloud = resolve(process.argv[2]);
 const openssl = process.argv[3] ?? "openssl";
 const qa = fileURLToPath(new URL("../", import.meta.url));
@@ -32,6 +33,13 @@ try {
   const db = (await worker.getEnv()).DB;
   server = createServer({ cert: readFileSync(cert), key: readFileSync(key) }, async (req, res) => {
     try {
+      if (browserReview && req.method === "GET" && (req.url === "/" || /^\/assets\/[a-zA-Z0-9_-]+\.(js|css)$/.test(req.url))) {
+        const file = req.url === "/" ? "index.html" : req.url.slice(1);
+        const bytes = readFileSync(join(cloud, "dist", file));
+        res.writeHead(200, { "Content-Type": file.endsWith(".js") ? "text/javascript" : file.endsWith(".css") ? "text/css" : "text/html; charset=utf-8" });
+        res.end(bytes);
+        return;
+      }
       const body = [];
       for await (const part of req) body.push(part);
       const reply = await worker.fetch(origin + req.url, { method: req.method, headers: req.headers,
@@ -64,13 +72,31 @@ try {
   const commitSha = "a".repeat(40);
   const job = await (await post(projects + "/" + project.id + "/jobs", { requestId: randomUUID(), targetRunnerId: runner.id,
     profileId: "phase1", repository: "fixture/game", commitSha }, member, 201)).json();
-  const baselines = process.argv.slice(4).includes("--baselines");
+  const analytics = browserReview || process.argv.slice(4).includes("--analytics");
+  const baselines = analytics || process.argv.slice(4).includes("--baselines");
   const visualState = baselines || process.argv.slice(4).includes("--images") ? join(dir, "visual") : null;
   if (visualState) execFileSync("python", ["scripts/test-visual-baseline.py", "--export-diff-state", visualState],
     { cwd: qa, stdio: "inherit" });
+  let analyticsConfig = null;
+  if (analytics) {
+    const configDir = join(dir, "analytics-config");
+    execFileSync("pwsh", ["-NoProfile", "-File", join(qa, "examples/New-LocalProfile.ps1"), "-Directory", configDir,
+      "-UiTestAssembly", join(qa, "examples/Gua.UiTests/bin/Release/net10.0/Gua.UiTests.dll")]);
+    analyticsConfig = join(configDir, "gua-qa.json");
+    const settings = JSON.parse(readFileSync(analyticsConfig, "utf8"));
+    const ui = { ...settings.profiles.desktop, output: "cloud" };
+    const [seed] = readdirSync(join(visualState, "runs"));
+    const seedDir = join(visualState, "runs", seed);
+    const actual = JSON.parse(readFileSync(join(seedDir, "envelope.json"), "utf8")).artifacts.find(a => a.path.endsWith("/actual.png"));
+    const visual = { ...ui, test: { type: "visual", executable: join(settings.productRoot, ui.source.entryPoint),
+      arguments: [join(qa, "examples/Gua.VisualAdapter/bin/Release/net10.0/Gua.VisualAdapter.dll"), join(seedDir, actual.path)],
+      baseline: { name: "menu", environment: "test-renderer", width: 1, height: 1 } } };
+    writeFileSync(analyticsConfig, JSON.stringify({ ...settings, stateDirectory: visualState, profiles: { ui, visual },
+      cloud: { origin, project: project.id, runnerId: runner.id } }));
+  }
   const fixture = join(dir, "registration.json");
   writeFileSync(fixture, JSON.stringify({ Origin: origin, Project: project.id, Runner: runner.id, Registration: runner.credential,
-    Job: job.jobId, VerifyLog: process.argv.slice(4).includes("--logs"), VisualState: visualState, VideoPath: join(cloud, "cloud/fixtures/one-frame.mp4"), CertificateSha256: new X509Certificate(readFileSync(cert)).fingerprint256.replaceAll(":", ""), CommitSha: commitSha }),
+    Job: job.jobId, AnalyticsConfig: analyticsConfig, VerifyLog: process.argv.slice(4).includes("--logs"), VisualState: visualState, VideoPath: join(cloud, "cloud/fixtures/one-frame.mp4"), CertificateSha256: new X509Certificate(readFileSync(cert)).fingerprint256.replaceAll(":", ""), CommitSha: commitSha }),
     { mode: 0o600 });
   const child = spawn("dotnet", ["test", "tests/Gua.Cloud.Client.Tests", "-c", "Release", "--filter", "FullyQualifiedName~LocalWorkerIntegrationTests"],
     { cwd: qa, env: { ...process.env, GUA_QA_WORKER_FIXTURE: fixture }, windowsHide: true, stdio: "inherit" });
@@ -90,6 +116,29 @@ try {
     const path = "projects/" + project.id + "/baselines";
     const url = origin + "/api/v1/" + path + "/menu/test-renderer/1/1";
     const approval = { ...source, ...key };
+    if (analytics) {
+      const history = origin + "/api/v1/projects/" + project.id + "/run-history";
+      assert.equal((await worker.fetch(history)).status, 401);
+      const { items } = await (await worker.fetch(history, { headers: member })).json();
+      const ui = items.filter(r => r.testType === "ui");
+      const visual = items.filter(r => r.testType === "visual");
+      assert.equal(ui.length, 1);
+      assert.equal(ui[0].status, "Passed");
+      assert.equal(visual.length, 1);
+      assert.equal(visual[0].status, "Failed");
+      assert.equal(visual[0].commit, null);
+      const images = await (await worker.fetch(history + "/" + visual[0].runId + "/images", { headers: member })).json();
+      const diff = JSON.parse(readFileSync(join(visualState, "image-receipt.json"), "utf8"));
+      assert.deepEqual(images.map(i => i.id).sort(), [diff.id, source.artifact].sort());
+      assert.equal(images.find(i => i.id === diff.id).sha256, diff.sha256);
+      if (browserReview) {
+        const browser = spawn("uv", ["run", "--with", "playwright", "python", "scripts/check-analytics-browser.py"],
+          { cwd: qa, stdio: ["pipe", "inherit", "inherit"], windowsHide: true });
+        browser.stdin.end(JSON.stringify({ origin, session, diff, source, runId: visual[0].runId }));
+        assert.equal((await once(browser, "close"))[0], 0);
+      }
+      console.log("Verified UI and Visual external run history, unknown commit and correlated diff.");
+    }
     await post(path, approval, {}, 401);
     await post(path, approval, { Cookie: member.Cookie }, 403);
     await post(path, { ...approval, width: 2 }, member, 409);
@@ -135,8 +184,8 @@ try {
   assert.equal(attempts.results.length, 1);
   assert.equal(attempts.results[0].outcome, "CliExit0");
   const runs = await db.prepare("SELECT run_id FROM external_runs WHERE project=? AND runner_id=?").bind(project.id,runner.id).all();
-  assert.equal(runs.results.length, 1);
-  assert.equal(runs.results[0].run_id, attempts.results[0].run_id);
+  assert.equal(runs.results.length, analytics ? 3 : 1);
+  assert.equal(runs.results.filter(row => row.run_id === attempts.results[0].run_id).length, 1);
   console.log("Verified one completed attempt linked to one submitted run.");
 } finally {
   if (server?.listening) await new Promise(done => server.close(done));

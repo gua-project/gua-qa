@@ -26,6 +26,18 @@ node scripts/test-lan-peer.mjs mac tests/Phase1.Consumer/bin/Release/net10.0/Pha
 
 2026-12-04 に Windows の QA Runner と Gua Cloud Worker（7339b27e、一時 D1）で手動ジョブの完了と Run の関連付けを確認しました。別端末の試験は Windows と Mac の間で上記の SSH 転送とテスト用ランタイムを使用しました。本番 Cloud の運用環境と、iPhone 上の署名済みゲームの配置・起動は、この試験の検証範囲外です。運用環境での管理画面と端末を含む試験は [Cloud #16](https://github.com/gua-project/gua-cloud/issues/16)・[Cloud #18](https://github.com/gua-project/gua-cloud/issues/18) で追跡します。
 
+## Cloud Analytics の UI・Visual 結合検証
+
+両リポジトリをチェックアウトし、QA で `dotnet build Gua.QA.slnx -c Release`、Cloud で `bun install --frozen-lockfile` を実行します。QA から次のコマンドを実行すると、一時的なローカル D1・R2 に対して UI アセンブリの成功、Visual の差分による失敗、会員向け履歴と差分 PNG の対応を検証します。続いて実測画像を承認し、取り込み後の比較が一致することを確認します。
+
+```powershell
+node scripts/test-local-worker.mjs ../gua-cloud 'C:/Program Files/Git/usr/bin/openssl.exe' --analytics
+```
+
+会員画面の操作も検証する場合は、Cloud 側で `bun run build` を実行し、上記コマンドに `--browser` を加えます。ブラウザ試験は uv と Playwright を使います。Windows ではインストール済みの Edge を使い、別の Chromium を使う場合は `GUA_QA_BROWSER` に実行ファイルを指定します。
+
+初回リリースの対象は UI と Visual です。Playtest の正式統合は #16 で扱います。
+
 ## nuget.org への公開
 
 1. nuget.org のパッケージ所有者が Trusted Publishing に、owner `gua-project`、repository `gua-qa`、workflow `nuget-publish.yml`、environment `release` のポリシーを設定します。GitHub のリポジトリ変数または release 環境変数 `NUGET_USER` に、このポリシーに対応する nuget.org のプロフィール名を設定します。[NuGet の設定手順](https://learn.microsoft.com/en-us/nuget/nuget-org/trusted-publishing)

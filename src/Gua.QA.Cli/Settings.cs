@@ -83,7 +83,7 @@ internal sealed record Profile(Source Source, TestSpec Test, Guid? DeviceId = nu
         }
         if (Test.Assembly != null)
         {
-            if (Test.Type != "ui" || Output != "local" || Test.Executable != null || Test.Arguments != null ||
+            if (Test.Type != "ui" || Test.Executable != null || Test.Arguments != null ||
                 !Path.IsPathFullyQualified(Test.Assembly) || !Test.Assembly.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Expected a local UI test assembly with an absolute DLL path.");
         }
