@@ -22,6 +22,8 @@ jobs:
       - name: Verify UI test assembly through the QA CLI
         shell: pwsh
         run: ./scripts/Test-UiAssembly.ps1
+      - name: Verify local visual baseline approval and comparison
+        run: python scripts/test-visual-baseline.py
       - run: dotnet pack Gua.QA.slnx -c Release --no-build -o artifacts
       - name: Verify Phase 1 NuGet consumer and installed CLI
         shell: pwsh

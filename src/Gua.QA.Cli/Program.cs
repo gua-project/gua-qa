@@ -18,6 +18,7 @@ internal static class Program
         gua-qa listen --config <gua-qa.json>
         gua-qa device register|update --config <gua-qa.json> --name <name> --device <runtime-device.json>
         gua-qa artifacts send --config <file> --run <id> --kind report|video --reviewed-sha256 <digest>
+        gua-qa baseline approve --config <file> --profile <id> --png <file> --reviewed-sha256 <digest>
         gua-qa artifacts retry --config <file>
         gua-qa --version
         """;
@@ -41,7 +42,8 @@ internal static class Program
         bool deviceCommand = args is ["device", "register" or "update", "--config", _, "--name", _, "--device", _];
         bool artifactCommand = args is ["artifacts", "retry", "--config", _] or
             ["artifacts", "send", "--config", _, "--run", _, "--kind", "report" or "video", "--reviewed-sha256", _];
-        if (!deviceCommand && !artifactCommand && args is not (["validate" or "listen", "--config", _] or ["run", "--config", _, "--profile", _]))
+        bool approveBaseline = args is ["baseline", "approve", "--config", _, "--profile", _, "--png", _, "--reviewed-sha256", _];
+        if (!approveBaseline && !deviceCommand && !artifactCommand && args is not (["validate" or "listen", "--config", _] or ["run", "--config", _, "--profile", _]))
         {
             Console.Error.WriteLine(Usage);
             return 2;
@@ -49,7 +51,7 @@ internal static class Program
         Settings config;
         try
         {
-            config = Settings.Read(args[deviceCommand || artifactCommand ? 3 : 2]);
+            config = Settings.Read(args[deviceCommand || artifactCommand || approveBaseline ? 3 : 2]);
             if (args[0] == "run" && !config.Profiles.ContainsKey(args[4])) throw new InvalidDataException("Unknown profile.");
             if ((args[0] == "listen" || artifactCommand) && config.Cloud == null) throw new InvalidDataException("Cloud settings required.");
         }
@@ -61,6 +63,13 @@ internal static class Program
 
         try
         {
+            if (approveBaseline)
+            {
+                if (!config.Profiles.TryGetValue(args[5], out var profile) || profile.Test.Baseline == null)
+                    throw new InvalidDataException("Expected a profile with a visual baseline.");
+                Console.WriteLine(new LocalBaselines(config.StateDirectory, profile.Test.Baseline).Approve(args[7], args[9]));
+                return 0;
+            }
             if (artifactCommand)
             {
                 using var client = Connect(config.Cloud!, RunnerPermissions.SubmitRuns);
