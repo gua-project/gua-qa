@@ -5,6 +5,7 @@
     <IsPackable>true</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Gua.Execution.Tests" />
     <InternalsVisibleTo Include="Gua.Execution.Godot" />
     <InternalsVisibleTo Include="Gua.Execution.Unity" />
     <InternalsVisibleTo Include="Gua.Execution.Custom" />

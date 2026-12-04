@@ -67,7 +67,7 @@ public sealed class IosDevice(RuntimeDevice profile, string bundleId, IRuntimeKe
             }
             else if (mode is not StartMode.AttachRuntime)
                 throw new NotSupportedException("iOS attach uses the registered runtime endpoint.");
-            runtime = await RuntimeConnection.ConnectAsync(profile, keys, token);
+            runtime = await RuntimeConnection.ConnectAsync(profile, keys, mode is StartMode.Launch, token);
         }
 
         public async ValueTask DisposeAsync()

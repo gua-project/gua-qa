@@ -32,3 +32,9 @@ node scripts/test-lan-peer.mjs mac tests/Phase1.Consumer/bin/Release/net10.0/Pha
 2. 公開するコミットを main にマージし、そのコミットの push CI が全 OS で成功したことを確認します。公開は手動操作です。Actions の **Publish Phase 1 NuGet prerelease** を main から実行し、`ci_run` に上記の CI の実行 ID を入力してください。
 3. ワークフローは CI の SHA・ブランチ・結果を確認し、その実行の Ubuntu 成果物から選んだ8件を再検証します。依存順に公開し、nuget.org から取得したパッケージのマニフェストと DLL・ツールの内容を元のパッケージと照合します。途中で停止した場合は同じ main コミット・CI 実行 ID を使って再実行してください。同一バージョンに別の内容が存在すると停止します。
 4. ワークフローの成功と公開版の取得を確認したら、Playtest の参照をこの版に固定できます。QA #10 に公開結果と対象バージョンを記録してください。
+
+### iPhone 16 での追加確認（2026-12-04）
+
+macOS の QA CLI とペアリング済みの iPhone 16 で、署名済みの Little Adventurer Guild を検証しました。USB で転送したループバック WebSocket と既存の Keychain 登録を使い、QA の端末登録、起動済みゲームへの `attach`、実際のビルド識別子の照合を確認しました。同じゲームに対する読み取り専用のシナリオでは、タイトル画面の `start.visible` が真になり、`Passed / GoalSatisfied` で終了しました。
+
+QA の `launch` で署名済みアプリを再配置すると、ゲームが待ち受けを始めるまで一時的に接続を拒否することがありました。起動直後の WebSocket 接続を最大10秒の期限内で再試行する修正後、実機で再配置、起動、認証、ビルド照合、結果保存、所有プロセスの停止、予約解放を確認しました。この実機試験の通信経路は USB 転送です。Wi-Fi/WSS と本番 Cloud を経由する実機試験は別途確認が必要です。
