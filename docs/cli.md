@@ -110,3 +110,29 @@ gua-qa artifacts retry --config ./gua-qa.json
 - `retry` は同じ接続先・プロジェクト・Runner に対して承認済みの未完了分を再送します。内容が変わったファイルは再送時の照合で拒否されます。応答を失った場合も同じ予約から再開します。再送する間は元の Run ディレクトリと成果物を保持してください。
 
 成果物の送信記録は `stateDirectory/artifact-outbox/` に保存します。Run の合否やサマリーの転送状態は個別の添付送信とは独立しています。現行の Cloud API で扱えないログや画像はローカルに保持されます。
+
+## Visual テストの基準画像をローカルで管理する
+
+`type: "visual"` のテストには、基準画像を選ぶための `baseline` を指定できます。`name` は比較する画面、`environment` は OS やレンダラーなどの組み合わせ、`width` と `height` はピクセル数です。この4項目が一致する画像のうち、最後に承認した版を使います。特定の承認済み版に固定する場合は、同じオブジェクトに `sha256` を指定してください。
+
+```json
+{
+  "type": "visual",
+  "executable": "/opt/qa/visual-adapter",
+  "baseline": { "name": "title", "environment": "linux-vulkan", "width": 1280, "height": 720 }
+}
+```
+
+1. プロファイルを準備し、`gua-qa run --config ./gua-qa.json --profile desktop` で実行します。基準画像が欠けている場合もアダプターを起動して比較用の画像を採取し、Run を失敗として記録します。
+2. 出力された `actual.png` を開き、期待する画面と寸法であることを確認します。次のコマンドで、その画像をプロファイルのキーに対して承認します。CLI は指定した SHA-256 と PNG ヘッダーの寸法を照合します。
+3. 同じプロファイルを再実行します。承認した画像は `stateDirectory/baselines/` に版ごとに保存されます。各 Run は専用のコピーを使い、共通レポートの `approved-baseline` に使用した版の SHA-256 が残ります。
+
+```powershell
+$png = './actual.png'
+$sha = (Get-FileHash -Algorithm SHA256 -LiteralPath $png).Hash
+gua-qa baseline approve --config ./gua-qa.json --profile desktop --png $png --reviewed-sha256 $sha
+```
+
+アダプターでは `GUA_QA_BASELINE_DIRECTORY` を `ScreenshotOptions.BaselineDirectory`、`GUA_QA_BASELINE_VARIANT` を `BaselineVariant`、`GUA_QA_BASELINE_NAME` を比較名として `GuaVisualAssertions.ExpectScreenshotAsync` に渡します。通常の比較では `UpdateBaselines` は既定値の false を使います。
+
+[Visual アダプターのサンプル](../examples/Gua.VisualAdapter/Program.cs) は、引数で指定した撮影済み PNG を Gua.Testing.Visual で比較し、実画像・差分画像・判定理由を Run の成果物に登録します。リポジトリ直下で `dotnet build Gua.QA.slnx -c Release`、続いて `python scripts/test-visual-baseline.py` を実行すると、一時ディレクトリで初回の欠損から承認、再比較、過去版の指定までを試せます。

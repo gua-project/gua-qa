@@ -16,15 +16,19 @@ internal sealed class ProfileTest(Settings settings, string profileId, Profile p
         string directory = report.DirectoryPath;
         var startedAt = DateTimeOffset.UtcNow;
         var session = context.Session as ILaunchedProcessSession;
-        int exit = profile.Test.Type == "process"
-            ? await session!.WaitForExitAsync(token)
-            : await RunAdapterAsync(attempt, context, session?.ProcessId, directory, token);
+        ArtifactReference? baselineImage = null;
+        int exit;
+        if (profile.Test.Type == "process")
+            exit = await session!.WaitForExitAsync(token);
+        else
+            (exit, baselineImage) = await RunAdapterAsync(attempt, context, session?.ProcessId, directory, token);
         if (exit is < 0 or > 99) exit = 1;
         IReadOnlyList<ArtifactReference> artifacts;
         if (profile.Test.Assembly != null)
             (exit, artifacts) = await UiTestAssembly.ReadResultAsync(report, exit, token);
         else
             artifacts = await report.ReadAdapterArtifactsAsync(token);
+        if (baselineImage != null) artifacts = [.. artifacts, baselineImage];
         var result = new { schemaVersion = 1, runId = attempt.RunId, profileId, testType = profile.Test.Type,
             commitSha = context.Product.CommitSha, sha256 = context.Product.Sha256, exitCode = exit };
         var finishedAt = DateTimeOffset.UtcNow;
@@ -60,7 +64,7 @@ internal sealed class ProfileTest(Settings settings, string profileId, Profile p
         return submitted;
     }
 
-    private async Task<int> RunAdapterAsync(JobAttempt attempt, Gua.Execution.ExecutionContext context, int? pid,
+    private async Task<(int Exit, ArtifactReference? Baseline)> RunAdapterAsync(JobAttempt attempt, Gua.Execution.ExecutionContext context, int? pid,
         string directory, CancellationToken token)
     {
         var start = profile.Test.Assembly is {} assembly
@@ -78,6 +82,9 @@ internal sealed class ProfileTest(Settings settings, string profileId, Profile p
         start.Environment["GUA_QA_BUILD_SHA256"] = context.Product.Sha256;
         start.Environment["GUA_QA_COMMIT_SHA"] = context.Product.CommitSha ?? "";
         start.Environment["GUA_QA_TRIGGER"] = attempt.Assignment.Trigger ?? "manual";
+        var baselineImage = profile.Test.Baseline is {} baseline
+            ? new LocalBaselines(settings.StateDirectory, baseline).Prepare(start, directory, attempt.RunId)
+            : null;
         token.ThrowIfCancellationRequested();
         using var process = Process.Start(start) ?? throw new IOException("Adapter failed to start.");
         try { await process.WaitForExitAsync(token); }
@@ -88,7 +95,7 @@ internal sealed class ProfileTest(Settings settings, string profileId, Profile p
             await process.WaitForExitAsync();
             throw;
         }
-        return process.ExitCode;
+        return (profile.Test.Baseline != null && baselineImage == null && process.ExitCode == 0 ? 1 : process.ExitCode, baselineImage);
     }
 
     // Only the existing external-run JSON contract can be submitted. Product output and attachments stay local.

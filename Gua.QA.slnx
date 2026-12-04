@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/examples/">
     <Project Path="examples/Gua.UiTests/Gua.UiTests.csproj" />
+    <Project Path="examples/Gua.VisualAdapter/Gua.VisualAdapter.csproj" />
   </Folder>
   <Folder Name="/src/">
     <Project Path="src/Gua.Execution/Gua.Execution.csproj" />

@@ -188,6 +188,7 @@
       },
       "required": [ "name", "bundleId" ]
     },
+    "baselineId": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$" },
     "test": {
       "oneOf": [
         {
@@ -205,6 +206,17 @@
             "type": {
               "enum": [ "ui", "visual", "playtest" ]
             },
+            "baseline": {
+              "type": "object", "additionalProperties": false,
+              "properties": {
+                "name": { "$ref": "#/$defs/baselineId" },
+                "environment": { "$ref": "#/$defs/baselineId" },
+                "width": { "type": "integer", "minimum": 1, "maximum": 2147483647 },
+                "height": { "type": "integer", "minimum": 1, "maximum": 2147483647 },
+                "sha256": { "type": "string", "pattern": "^[0-9a-fA-F]{64}$" }
+              },
+              "required": [ "name", "environment", "width", "height" ]
+            },
             "executable": {
               "type": "string",
               "minLength": 1
@@ -214,6 +226,8 @@
               "items": { "type": "string" }
             }
           },
+          "if": { "required": [ "baseline" ] },
+          "then": { "properties": { "type": { "const": "visual" } } },
           "required": [ "type", "executable" ]
         },
         {
