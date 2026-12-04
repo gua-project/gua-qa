@@ -23,6 +23,7 @@
       "properties": {
         "origin": {
           "type": "string",
+          "default": "https://cloud.gua.orizika.com/",
           "pattern": "^https://[^/]+/?$"
         },
         "project": {
@@ -34,7 +35,7 @@
           "pattern": "^[A-Za-z0-9_-]{1,128}$"
         }
       },
-      "required": [ "origin", "project", "runnerId" ]
+      "required": [ "project", "runnerId" ]
     },
     "profiles": {
       "type": "object",

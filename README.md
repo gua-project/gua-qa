@@ -50,21 +50,18 @@ CLI がプロジェクトを Release ビルドし、テスト内に作った UI 
 2. Windows の Runner で、QA を実行するユーザーの資格情報ストアに登録資格情報を保存します。PowerShell 7 で次を実行します。同じユーザー・接続先・プロジェクトで Playtest または QA から保存済みなら、この手順は省略できます。
 
    ```powershell
-   $origin = 'https://cloud.example'
    $project = 'your-project-id'
    Read-Host 'Cloud が発行した登録資格情報' -MaskInput |
-     & $qa cloud-auth store --origin $origin --project $project
+     gua-qa cloud-auth store --project $project
    ```
 
-3. `gua-qa.json` の最上位に次の `cloud` 設定を追加し、対象の UI または Visual プロファイルの `output` を `"cloud"` に変更します。接続先と ID は自分の環境の値に置き換えてください。
+3. 最初の UI テストで使ったプロジェクトに Cloud 出力を設定します。以下のコマンドは `gua-qa.json` と `desktop` プロファイルを作成します。Runner ID を自分の値に置き換えてください。
 
-```json
-"cloud": {
-  "origin": "https://cloud.example",
-  "project": "your-project-id",
-  "runnerId": "your-runner-id"
-}
-```
+   ```powershell
+   gua-qa cloud enable --ui-project ./examples/Gua.UiTests --project $project --runner-id your-runner-id
+   ```
+
+   既存の設定を使う場合は `--ui-project ./examples/Gua.UiTests` の代わりに `--profile desktop` を指定してください。
 
 `gua-qa run --config ./gua-qa.json --profile desktop` を実行すると、ローカルにも結果を保存し、Cloud の会員画面の「外部 Runner の実行履歴」で合否を確認できます。Cloud からジョブを依頼する場合は、Runner 側で次のコマンドを起動してから、会員画面で Runner とプロファイルを選びます。
 
