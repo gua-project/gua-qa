@@ -21,7 +21,7 @@ public sealed class LocalWorkerIntegrationTests
         }
     }
     private sealed record Fixture(string Origin, string Project, string Runner, string Registration,
-        string Job, string? VisualState, string VideoPath, string CertificateSha256, string CommitSha);
+        string Job, bool VerifyLog, string? VisualState, string VideoPath, string CertificateSha256, string CommitSha);
     private sealed class Credential(string secret) : IRunnerCredentialSource
     {
         public byte[] Read(RunnerEndpoint endpoint) => Encoding.ASCII.GetBytes(secret);
@@ -76,6 +76,21 @@ public sealed class LocalWorkerIntegrationTests
                     int exit = await ((ILaunchedProcessSession)context.Session).WaitForExitAsync(ct);
                     Assert.Equal(0, exit);
                     var runId = attempt.RunId;
+                    if (f.VerifyLog)
+                    {
+                        using var raw = JsonDocument.Parse("""[{"sequence":1,"level":"warn","message":"synthetic private credential"}]""");
+                        byte[] log = ShareableLog.FromGuaLogs(raw.RootElement);
+                        string sha256 = Convert.ToHexStringLower(SHA256.HashData(log));
+                        var local = new Gua.Reporting.LocalReport(Path.Combine(root.FullName, "runs"), runId);
+                        await File.WriteAllBytesAsync(Path.Combine(local.DirectoryPath, "shareable.json"), log, ct);
+                        await local.SaveAsync(new(runId, "process", new("phase1", context.DeviceId, "Windows", digest),
+                            f.CommitSha, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, "passed", 0,
+                            [new(runId, "log", "shareable.json", log.Length, sha256)]), ct);
+                        var outbox = new Gua.Reporting.Cloud.ArtifactOutbox(root.FullName, reports);
+                        var logId = await outbox.SendReviewedAsync(runId, "log", sha256, ct);
+                        Assert.Equal(logId, await outbox.SendReviewedAsync(runId, "log", sha256, ct));
+                        await File.WriteAllTextAsync(Path.Combine(Path.GetDirectoryName(path)!, "log-receipt.txt"), logId, ct);
+                    }
                     var status = "Passed";
                     var reason = "GoalSatisfied";
                     var result = new { runId, status, reason, origin = "Condition", postProcessingComplete = true };
