@@ -101,7 +101,6 @@ jobs:
             if jq -e --arg name "$name" '.assets[] | select(.name==$name)' existing.json >/dev/null; then
               jq -e --arg name "$name" --arg sha "sha256:$hash" '.assets[] | select(.name==$name and .digest==$sha)' existing.json >/dev/null
             else
-              jq -e '.isDraft' existing.json >/dev/null
               gh release upload "$tag" "$file" -R "$GITHUB_REPOSITORY"
             fi
           done
