@@ -2,11 +2,9 @@
 
 Gua QA は、ゲームを起動してテストを実行し、その結果を記録する .NET ツールです。Gua はゲームの UI を操作・観測する機能を提供し、Gua QA は「どのビルドを、どの端末で、どのテストにかけるか」を管理します。Gua.Testing で書いた UI テストや、Gua.Testing.Visual によるスクリーンショット比較を実行できます。ローカルで完結でき、チームで結果を共有したいときは Gua Cloud に接続できます。[Gua 本体](https://github.com/gua-project/gua)
 
-> **0.1.0-alpha.1 について**　このリリースは完全に未完成で、動作しません。
-
 ## 導入する
 
-安定版の公開後は、お使いの OS に合わせて CLI をインストールできます。
+お使いの OS に合わせて CLI をインストールできます。
 
 | 環境 | インストールコマンド | 利用できる時期 |
 | --- | --- | --- |
@@ -22,7 +20,7 @@ dotnet tool install --global Gua.QA.Cli
 gua-qa --version
 ```
 
-公開前に試す場合は、このリポジトリからローカル用のツールを作成できます。以下の例は PowerShell 7 を使います。
+ビルドして試す場合は、このリポジトリからローカル用のツールを作成できます。以下の例は PowerShell 7 を使います。
 
 ```powershell
 git clone https://github.com/gua-project/gua-qa.git
