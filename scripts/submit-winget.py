@@ -1,4 +1,4 @@
-"""Submit one published stable Gua QA release through link1345/winget-pkgs using gh."""
+"""Submit one published stable Gua QA release through gua-project/winget-pkgs using gh."""
 import base64
 import hashlib
 import json
@@ -10,7 +10,7 @@ import tempfile
 from zipfile import ZipFile
 
 upstream = "microsoft/winget-pkgs"
-fork = "link1345/winget-pkgs"
+fork = "gua-project/winget-pkgs"
 source = "gua-project/gua-qa"
 package = "GuaProject.GuaQA"
 
@@ -73,16 +73,19 @@ def main(version):
                          "tree": tree["sha"], "parents": [base["sha"]]})
             api(f"repos/{fork}/git/refs", {"ref": f"refs/heads/{branch}", "sha": commit["sha"]})
 
-        prs = api(f"repos/{upstream}/pulls?state=all&head=link1345:{branch}&base=master")
+        head = f"{fork.split('/')[0]}:{branch}"
+        prs = api(f"repos/{upstream}/pulls?state=all&head={head}&base=master")
         if prs:
             print(prs[0]["html_url"])
             if prs[0]["state"] == "closed" and not prs[0]["merged_at"]:
                 raise SystemExit("The submission was closed without merging; review it before retrying.")
             return
-        body = Path(tmp, "body.md")
-        body.write_text(f"Release and installer for {package} {version}: {release['html_url']}\n", encoding="utf-8")
-        print(gh("pr", "create", "--repo", upstream, "--base", "master", "--head", f"link1345:{branch}",
-                 "--title", f"New version: {package} version {version}", "--body-file", str(body)).strip())
+        pr = api(f"repos/{upstream}/pulls", {
+            "head": head, "base": "master",
+            "title": f"New version: {package} version {version}",
+            "body": f"Release and installer for {package} {version}: {release['html_url']}",
+        })
+        print(pr["html_url"])
 
 
 if __name__ == "__main__":
