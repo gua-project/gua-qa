@@ -9,7 +9,7 @@ public sealed record ArtifactReference(string RunId, string Kind, string Path, l
 public sealed record ReportEnvironment(string ProfileId, Guid DeviceId, string Platform, string BuildSha256);
 public sealed record ReportEnvelope(string RunId, string TestType, ReportEnvironment Environment, string? CommitSha,
     DateTimeOffset StartedAt, DateTimeOffset FinishedAt, string Status, int ExitCode,
-    IReadOnlyList<ArtifactReference> Artifacts, string? JobId = null, string? AttemptId = null)
+    IReadOnlyList<ArtifactReference> Artifacts, string? JobId = null, string? AttemptId = null, UiCaseSummary? UiCases = null)
 {
     public int SchemaVersion => 1;
 }
