@@ -47,12 +47,20 @@ CLI がプロジェクトを Release ビルドし、テスト内に作った UI 
 ## Gua Cloud と連携する
 
 1. Gua Cloud の対象プロジェクトに Runner（テストを実行するマシン）を登録し、プロジェクト ID、Runner ID、登録資格情報を取得します。
-2. Windows の Runner で、QA を実行するユーザーの資格情報ストアに登録資格情報を保存します。PowerShell 7 で次を実行します。同じユーザー・接続先・プロジェクトで Playtest または QA から保存済みなら、この手順は省略できます。
+2. QA を実行するユーザーで登録資格情報を保存します。Windows では資格情報マネージャーを使います。PowerShell 7 の例です。同じユーザー・接続先・プロジェクトで Playtest または QA から保存済みなら、この手順は省略できます。
 
    ```powershell
    $project = 'your-project-id'
    Read-Host 'Cloud が発行した登録資格情報' -MaskInput |
      gua-qa cloud-auth store --project $project
+   ```
+
+   macOS では Runner ユーザーのキーチェーンに保存します。次の例は zsh 用です。入力した資格情報は画面に表示されません。
+
+   ```zsh
+   project='your-project-id'
+   (IFS= read -rs 'credential?Cloud が発行した登録資格情報: ' && printf '%s\n' "$credential") |
+     gua-qa cloud-auth store --project "$project"
    ```
 
 3. 最初の UI テストで使ったプロジェクトに Cloud 出力を設定します。以下のコマンドは `gua-qa.json` と `desktop` プロファイルを作成します。Runner ID を自分の値に置き換えてください。

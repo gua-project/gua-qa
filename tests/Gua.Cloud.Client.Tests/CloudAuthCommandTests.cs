@@ -11,15 +11,15 @@ public sealed class CloudAuthCommandTests
     [InlineData(false)]
     public async Task StoreReadsPipedCredentialAndPreservesItOnInvalidInput(bool specifyOrigin)
     {
-        if (!OperatingSystem.IsWindows()) return;
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsMacOS()) return;
         string origin = specifyOrigin ? "https://cloud.example" : "https://cloud.gua.orizika.com/";
         string project = Guid.NewGuid().ToString("N");
         var endpoint = new RunnerEndpoint(origin, project);
-        var vault = new WindowsRunnerCredentials();
+        var vault = RunnerCredentialStore.ForCurrentUser();
 
         async Task<int> Store(string input)
         {
-            var start = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "Gua.QA.Cli.exe"))
+            var start = new ProcessStartInfo("dotnet")
             {
                 UseShellExecute = false,
                 RedirectStandardInput = true,
@@ -32,6 +32,7 @@ public sealed class CloudAuthCommandTests
                 start.ArgumentList.Insert(2, "--origin");
                 start.ArgumentList.Insert(3, origin);
             }
+            start.ArgumentList.Insert(0, Path.Combine(AppContext.BaseDirectory, "Gua.QA.Cli.dll"));
             using var cli = Process.Start(start)!;
             await cli.StandardInput.BaseStream.WriteAsync(Encoding.ASCII.GetBytes(input));
             cli.StandardInput.Close();

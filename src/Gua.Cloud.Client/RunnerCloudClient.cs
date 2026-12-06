@@ -26,7 +26,7 @@ public sealed partial class RunnerCloudClient : IDisposable
 
     public RunnerCloudClient(RunnerEndpoint endpoint, string? runnerId = null,
         RunnerPermissions permissions = RunnerPermissions.None, IRunnerCredentialSource? credentials = null)
-        : this(endpoint, runnerId, permissions, credentials ?? new WindowsRunnerCredentials(),
+        : this(endpoint, runnerId, permissions, credentials ?? RunnerCredentialStore.ForCurrentUser(),
             new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false },
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "Gua.Playtest", "registration-locks")) { }
@@ -122,7 +122,7 @@ public sealed partial class RunnerCloudClient : IDisposable
         string registration;
         try
         {
-            WindowsRunnerCredentials.Validate(secret);
+            RunnerCredentialStore.Validate(secret);
             registration = Encoding.ASCII.GetString(secret);
         }
         finally { CryptographicOperations.ZeroMemory(secret); }

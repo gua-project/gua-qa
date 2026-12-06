@@ -44,13 +44,13 @@ public sealed partial class RunnerClientTests : IDisposable
     }
 
     [Fact]
-    public void WindowsVaultRotatesAndForgetsOnlySelectedProject()
+    public void PlatformVaultRotatesAndForgetsOnlySelectedProject()
     {
-        if (!OperatingSystem.IsWindows()) return;
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsMacOS()) return;
         string testProject = Guid.NewGuid().ToString("N");
         var first = new RunnerEndpoint("https://vault-test.invalid", testProject);
         var other = new RunnerEndpoint("https://vault-test.invalid", testProject + "b");
-        var vault = new WindowsRunnerCredentials();
+        var vault = RunnerCredentialStore.ForCurrentUser();
         try
         {
             vault.Store(first, "old"u8);
@@ -66,6 +66,35 @@ public sealed partial class RunnerClientTests : IDisposable
             vault.Forget(first);
             vault.Forget(other);
         }
+    }
+
+    [Fact]
+    public async Task WorkerClaimsWithStoredPlatformCredential()
+    {
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsMacOS()) return;
+        var registration = new RunnerEndpoint("https://vault-test.invalid", Guid.NewGuid().ToString("N"));
+        var vault = RunnerCredentialStore.ForCurrentUser();
+        try
+        {
+            vault.Store(registration, "fixture-registration"u8);
+            var requests = new List<string>();
+            using var client = new RunnerCloudClient(registration, "runner", RunnerPermissions.WorkJobs, vault,
+                new Handler(request =>
+                {
+                    string operation = request.RequestUri!.Segments.Last() + request.RequestUri.Query;
+                    requests.Add(operation);
+                    if (operation == "token?scope=jobs:work")
+                    {
+                        Assert.Equal("Bearer fixture-registration", request.Headers.Authorization!.ToString());
+                        return Task.FromResult(Grant("jobs:work"));
+                    }
+                    Assert.Equal("Bearer access", request.Headers.Authorization!.ToString());
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NoContent));
+                }), locks.FullName);
+            Assert.Null(await client.ClaimAsync(JsonSerializer.SerializeToElement(new { profileIds = new[] { "desktop" } })));
+            Assert.Equal(new[] { "token?scope=jobs:work", "claim" }, requests);
+        }
+        finally { vault.Forget(registration); }
     }
 
     [Fact]
