@@ -9,9 +9,9 @@ public interface IRunnerCredentialSource
     byte[] Read(RunnerEndpoint endpoint);
 }
 
-public sealed class WindowsRunnerCredentials : IRunnerCredentialSource
+public sealed class WindowsRunnerCredentials : RunnerCredentialStore
 {
-    public void Store(RunnerEndpoint endpoint, ReadOnlySpan<byte> secret)
+    public override void Store(RunnerEndpoint endpoint, ReadOnlySpan<byte> secret)
     {
         RequireWindows();
         Validate(secret);
@@ -33,7 +33,7 @@ public sealed class WindowsRunnerCredentials : IRunnerCredentialSource
         }
     }
 
-    public byte[] Read(RunnerEndpoint endpoint)
+    public override byte[] Read(RunnerEndpoint endpoint)
     {
         RequireWindows();
         if (!CredReadW(endpoint.CredentialTarget, 1, 0, out var pointer))
@@ -58,17 +58,11 @@ public sealed class WindowsRunnerCredentials : IRunnerCredentialSource
         finally { CredFree(pointer); }
     }
 
-    public void Forget(RunnerEndpoint endpoint)
+    public override void Forget(RunnerEndpoint endpoint)
     {
         RequireWindows();
         if (!CredDeleteW(endpoint.CredentialTarget, 1, 0) && Marshal.GetLastWin32Error() != 1168)
             throw new IOException("Credential removal failed.");
-    }
-
-    internal static void Validate(ReadOnlySpan<byte> secret)
-    {
-        if (secret.Length is 0 or > 2560 || secret.ContainsAnyExceptInRange((byte)33, (byte)126))
-            throw new InvalidDataException("Invalid runner credential.");
     }
 
     private static void RequireWindows()
