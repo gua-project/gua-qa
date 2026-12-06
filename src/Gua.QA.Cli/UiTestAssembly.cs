@@ -20,11 +20,11 @@ internal static class UiTestAssembly
         return start;
     }
 
-    internal static async Task<(int Exit, IReadOnlyList<ArtifactReference> Artifacts)> ReadResultAsync(
+    internal static async Task<(int Exit, IReadOnlyList<ArtifactReference> Artifacts, UiCaseSummary? Cases)> ReadResultAsync(
         LocalReport report, int exit, CancellationToken token)
     {
         var result = new FileInfo(Path.Combine(report.DirectoryPath, ResultName));
-        if (!result.Exists) return (exit == 0 ? 1 : exit, []);
+        if (!result.Exists) return (exit == 0 ? 1 : exit, [], null);
         if (result.Attributes.HasFlag(FileAttributes.ReparsePoint) ||
             File.GetAttributes(report.DirectoryPath).HasFlag(FileAttributes.ReparsePoint))
             throw new InvalidDataException("Linked UI result path.");
@@ -32,7 +32,9 @@ internal static class UiTestAssembly
         using var input = result.OpenRead();
         var hash = Convert.ToHexStringLower(await SHA256.HashDataAsync(input, token));
         var artifact = new ArtifactReference(report.RunId, "ui-test-results", ResultName, input.Length, hash);
-        if (exit != 0) return (exit, [artifact]);
+        input.Position = 0;
+        var cases = TrxCaseSummary.Read(input, token);
+        if (exit != 0) return (exit, [artifact], cases);
         input.Position = 0;
         // VSTest can return zero when the assembly has no runnable tests.
         using var reader = XmlReader.Create(input, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit });
@@ -46,10 +48,10 @@ internal static class UiTestAssembly
                 long.TryParse(reader.GetAttribute("executed"), out var executed) && executed == passed)
             {
                 while (reader.Read()) token.ThrowIfCancellationRequested();
-                return (0, [artifact]);
+                return (0, [artifact], cases);
             }
         }
         catch (XmlException) { /* Preserve the malformed TRX with a failed result. */ }
-        return (1, [artifact]);
+        return (1, [artifact], cases);
     }
 }
