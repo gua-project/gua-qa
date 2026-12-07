@@ -26,7 +26,7 @@ internal static class LocalUiProject
             {
                 UseShellExecute = false,
                 WorkingDirectory = Path.GetDirectoryName(project)!,
-                ArgumentList = { "build", project, "-c", "Release", "-getProperty:TargetPath,NetCoreRoot",
+                ArgumentList = { "build", project, "-c", "Release", "-target:Build", "-getProperty:TargetPath,NetCoreRoot",
                     "-getResultOutputFile:" + metadata }
             };
             using var build = Process.Start(start) ?? throw new IOException("Could not start the .NET SDK.");

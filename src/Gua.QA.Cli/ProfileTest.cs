@@ -25,10 +25,19 @@ internal sealed class ProfileTest(Settings settings, string profileId, Profile p
             (exit, baselineImage) = await RunAdapterAsync(attempt, context, session?.ProcessId, directory, token);
         if (exit is < 0 or > 99) exit = 1;
         IReadOnlyList<ArtifactReference> artifacts;
+        UiCaseSummary? uiCases = null;
         if (profile.Test.Assembly != null)
-            (exit, artifacts) = await UiTestAssembly.ReadResultAsync(report, exit, token);
+            (exit, artifacts, uiCases) = await UiTestAssembly.ReadResultAsync(report, exit, token);
         else
+        {
             artifacts = await report.ReadAdapterArtifactsAsync(token);
+            if (profile.Test.Type == "ui" && artifacts.Where(a => a.Kind == "ui-test-results").Take(2).ToArray() is [var trx])
+            {
+                using var input = report.OpenArtifact(trx.Path);
+                uiCases = TrxCaseSummary.Read(input, token);
+            }
+        }
+        if (exit == 0 && uiCases?.Failed > 0) exit = 1;
         if (baselineImage != null) artifacts = [.. artifacts, baselineImage];
         var result = new { schemaVersion = 1, runId = attempt.RunId, profileId, testType = profile.Test.Type,
             commitSha = context.Product.CommitSha, sha256 = context.Product.Sha256, exitCode = exit };
@@ -37,7 +46,7 @@ internal sealed class ProfileTest(Settings settings, string profileId, Profile p
             profile.Ios != null ? "iOS" : System.Runtime.InteropServices.RuntimeInformation.OSDescription, context.Product.Sha256);
         await report.SaveAsync(new(attempt.RunId, profile.Test.Type, environment, context.Product.CommitSha,
             startedAt, finishedAt, exit == 0 ? "passed" : "failed", exit, artifacts,
-            cloudAssignment ? attempt.Assignment.JobId : null, cloudAssignment ? attempt.Assignment.AttemptId : null), token);
+            cloudAssignment ? attempt.Assignment.JobId : null, cloudAssignment ? attempt.Assignment.AttemptId : null, uiCases), token);
         string stage = Path.Combine(directory, Path.GetRandomFileName());
         try
         {
@@ -59,11 +68,11 @@ internal sealed class ProfileTest(Settings settings, string profileId, Profile p
         {
             if (profile.Test.Type is "ui" or "visual" && !File.Exists(Path.Combine(directory, "cloud-run.json")))
             {
-                var run = AnalyticsRun(attempt, context.Product, environment, exit);
+                var run = AnalyticsRun(attempt, context.Product, environment, exit, uiCases);
                 await reporter!.SubmitRunAsync(run, token);
                 submitted = new(exit, attempt.RunId);
             }
-            else submitted = await SubmitCloudRunAsync(reporter!, directory, attempt, context.Product, exit, token, profile.Test.Type);
+            else submitted = await SubmitCloudRunAsync(reporter!, directory, attempt, context.Product, exit, token, profile.Test.Type, uiCases);
         }
         catch
         {
@@ -108,7 +117,7 @@ internal sealed class ProfileTest(Settings settings, string profileId, Profile p
         return (profile.Test.Baseline != null && baselineImage == null && process.ExitCode == 0 ? 1 : process.ExitCode, baselineImage);
     }
 
-    private JsonElement AnalyticsRun(JobAttempt attempt, VerifiedProduct product, ReportEnvironment environment, int exit)
+    private JsonElement AnalyticsRun(JobAttempt attempt, VerifiedProduct product, ReportEnvironment environment, int exit, UiCaseSummary? uiCases)
     {
         if (exit is not (0 or 1))
             throw new InvalidDataException("A nonstandard adapter exit requires a matching cloud-run.json.");
@@ -119,16 +128,13 @@ internal sealed class ProfileTest(Settings settings, string profileId, Profile p
         var reason = exit == 0 ? "GoalSatisfied" : "FailureCondition";
         var os = profile.Ios != null ? "iOS" : OperatingSystem.IsWindows() ? "Windows" :
             OperatingSystem.IsMacOS() ? "macOS" : OperatingSystem.IsLinux() ? "Linux" : "Other";
-        return JsonSerializer.SerializeToElement(new {
-            schemaVersion = 1, runId, testType = profile.Test.Type, trigger = attempt.Assignment.Trigger ?? "manual",
-            buildId = product.Sha256.ToLowerInvariant(), commitSha = product.CommitSha?.ToLowerInvariant(), scenarioId = scenario,
-            definitionVersion = "1", scenarioSha256 = Digest(profile.Test),
-            environmentSha256 = Digest(new { environment.DeviceId, environment.Platform, variant = profile.Test.Baseline?.Environment }),
-            device = new { id = "device-" + environment.DeviceId.ToString("N"), os },
-            result = new { runId, status, reason, origin = "Condition", postProcessingComplete = true },
-            cli = new { runId, status, reason, exitCode = exit, postProcessingComplete = true },
-            connection = "ready", report = (object?)null
-        }, Settings.Json);
+        return JsonSerializer.SerializeToElement(new SharedRun(
+            1, runId, attempt.Assignment.Trigger ?? "manual",
+            product.Sha256.ToLowerInvariant(), product.CommitSha?.ToLowerInvariant(), scenario,
+            "1", Digest(profile.Test), Digest(new { environment.DeviceId, environment.Platform, variant = profile.Test.Baseline?.Environment }),
+            new Device("device-" + environment.DeviceId.ToString("N"), os),
+            new Outcome(runId, status, reason, "Condition", true), new CliExit(runId, status, reason, exit, true),
+            "ready", null, profile.Test.Type, uiCases), Settings.Json);
     }
 
     // Only the existing external-run JSON contract can be submitted. Product output and attachments stay local.
@@ -140,10 +146,12 @@ internal sealed class ProfileTest(Settings settings, string profileId, Profile p
         string ScenarioId, string DefinitionVersion, string ScenarioSha256, string EnvironmentSha256, Device Device,
         Outcome Result, CliExit Cli, string Connection, Report? Report,
         [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-        string? TestType = null);
+        string? TestType = null,
+        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        UiCaseSummary? UiCases = null);
 
     internal static async Task<JobResult> SubmitCloudRunAsync(RunnerCloudClient client, string directory, JobAttempt attempt,
-        VerifiedProduct product, int exit, CancellationToken token, string? testType = null)
+        VerifiedProduct product, int exit, CancellationToken token, string? testType = null, UiCaseSummary? uiCases = null)
     {
         using var input = File.OpenRead(Path.Combine(directory, "cloud-run.json"));
         if (input.Length > 16384) throw new InvalidDataException("Cloud summary exceeds 16 KiB.");
@@ -168,7 +176,7 @@ internal sealed class ProfileTest(Settings settings, string profileId, Profile p
         }
         var kind = testType is "ui" or "visual" ? testType : null;
         if (run.TestType != null && run.TestType != kind) throw new InvalidDataException("Cloud summary test type mismatch.");
-        await client.SubmitRunAsync(JsonSerializer.SerializeToElement(run with { TestType = kind }, Settings.Json), token);
+        await client.SubmitRunAsync(JsonSerializer.SerializeToElement(run with { TestType = kind, UiCases = uiCases }, Settings.Json), token);
         return new(exit, run.RunId);
     }
 }
