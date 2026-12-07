@@ -20,6 +20,10 @@ internal static class TrxCaseSummary
         if (root.Name != Ns + "TestRun" || root.Element(Ns + "Results") is not {} results ||
             root.Element(Ns + "ResultSummary")?.Element(Ns + "Counters") is not {} counters) return null;
 
+        var definitions = (root.Element(Ns + "TestDefinitions")?.Elements(Ns + "UnitTest") ?? [])
+            .Where(test => !string.IsNullOrWhiteSpace((string?)test.Attribute("id")))
+            .ToLookup(test => (string)test.Attribute("id")!, StringComparer.OrdinalIgnoreCase);
+
         int passed = 0, failed = 0, skipped = 0;
         var failures = new List<UiCaseFailure>();
         foreach (var item in results.Descendants(Ns + "UnitTestResult"))
@@ -38,10 +42,9 @@ internal static class TrxCaseSummary
                     failed++;
                     if (failures.Count < 256)
                     {
-                        // Theory display names can contain argument values. Share only the name.
-                        var name = ((string?)item.Attribute("testName") ?? "").Split('(', 2)[0].Trim();
-                        if (name.Length == 0) return null;
-                        name = new string(name.Take(512).Select(c => char.IsControl(c) ? ' ' : c).ToArray());
+                        var matches = definitions[(string?)item.Attribute("testId") ?? ""].Take(2).ToArray();
+                        var method = matches.Length == 1 ? matches[0].Element(Ns + "TestMethod") : null;
+                        var name = MethodIdentity(method) ?? "テスト名未取得";
                         var stack = item.Element(Ns + "Output")?.Element(Ns + "ErrorInfo")?.Element(Ns + "StackTrace");
                         failures.Add(new(name, Location(stack?.Value)));
                     }
@@ -53,6 +56,18 @@ internal static class TrxCaseSummary
             (int.TryParse((string?)counters.Attribute("total"), out int total) && total != passed + failed + skipped))
             return null;
         return new(passed, failed, skipped, failures);
+    }
+
+    private static string? MethodIdentity(XElement? method)
+    {
+        var type = (string?)method?.Attribute("className");
+        var member = (string?)method?.Attribute("name");
+        if (string.IsNullOrEmpty(type) || string.IsNullOrEmpty(member) || type.Length + member.Length + 1 > 512)
+            return null;
+        const string identifier = @"[\p{L}_][\p{L}\p{M}\p{Nd}_]*";
+        if (!Regex.IsMatch(type, $@"\A{identifier}(?:[.+]{identifier})*\z") ||
+            !Regex.IsMatch(member, $@"\A{identifier}\z")) return null;
+        return $"{type}.{member}";
     }
 
     private static UiFailureLocation? Location(string? stack)

@@ -14,13 +14,15 @@ public sealed class UiAssemblyResultTests
               <Results>
                 <UnitTestResult testName="Title" outcome="Passed"/>
                 <UnitTestResult testName="Settings" outcome="Failed"><InnerResults>
-                  <UnitTestResult testName="Settings.Save(input: private)" outcome="Failed"><Output><ErrorInfo>
+                  <UnitTestResult testId="save" testName="Save_private" outcome="Failed"><Output><ErrorInfo>
                     <StackTrace>   at Settings.Save() in C:\Users\private\MenuTests.cs:line 42</StackTrace>
                   </ErrorInfo></Output></UnitTestResult>
-                  <UnitTestResult testName="Settings.Cancel" outcome="Failed"/>
+                  <UnitTestResult testId="unknown" testName="Cancel_private" outcome="Failed"/>
                 </InnerResults></UnitTestResult>
                 <UnitTestResult testName="Optional" outcome="NotExecuted"/>
-              </Results><ResultSummary outcome="Failed"><Counters total="4"/></ResultSummary>
+              </Results><TestDefinitions>
+                <UnitTest id="save" name="Save_private"><TestMethod className="Settings" name="Save"/></UnitTest>
+              </TestDefinitions><ResultSummary outcome="Failed"><Counters total="4"/></ResultSummary>
             </TestRun>
             """;
         using var input = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(xml));
@@ -28,7 +30,7 @@ public sealed class UiAssemblyResultTests
         Assert.Equal((1, 2, 1), (summary.Passed, summary.Failed, summary.Skipped));
         Assert.Collection(summary.Failures,
             failure => Assert.Equal(new UiCaseFailure("Settings.Save", new("MenuTests.cs", 42)), failure),
-            failure => Assert.Equal(new UiCaseFailure("Settings.Cancel", null), failure));
+            failure => Assert.Equal(new UiCaseFailure("テスト名未取得", null), failure));
     }
 
     [Theory]
