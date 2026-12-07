@@ -56,7 +56,7 @@ def main(version):
         parent = api(f"repos/{fork}")["parent"]["full_name"]
         if parent.lower() != upstream.lower():
             raise SystemExit(f"Unexpected fork parent: {parent}")
-        base = api(f"repos/{upstream}/commits/master")
+        base = api(f"repos/{fork}/commits/master")
         # Prefix lookups return an empty array for missing refs. Never overwrite a maintainer's branch.
         refs = api(f"repos/{fork}/git/matching-refs/heads/{branch}")
         if any(ref["ref"] == f"refs/heads/{branch}" for ref in refs):
