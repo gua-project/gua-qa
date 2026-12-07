@@ -26,11 +26,16 @@ internal static class TrxCaseSummary
 
         int passed = 0, failed = 0, skipped = 0;
         var failures = new List<UiCaseFailure>();
+        var items = new Dictionary<string, UiItemResult>(StringComparer.Ordinal);
         foreach (var item in results.Descendants(Ns + "UnitTestResult"))
         {
             token.ThrowIfCancellationRequested();
             if (item.Element(Ns + "InnerResults")?.HasElements == true) continue;
-            switch ((string?)item.Attribute("outcome"))
+            var matches = definitions[(string?)item.Attribute("testId") ?? ""].Take(2).ToArray();
+            var method = matches.Length == 1 ? matches[0].Element(Ns + "TestMethod") : null;
+            var name = MethodIdentity(method);
+            var outcome = (string?)item.Attribute("outcome");
+            switch (outcome)
             {
                 case "Passed": passed++; break;
                 case "NotExecuted":
@@ -42,20 +47,27 @@ internal static class TrxCaseSummary
                     failed++;
                     if (failures.Count < 256)
                     {
-                        var matches = definitions[(string?)item.Attribute("testId") ?? ""].Take(2).ToArray();
-                        var method = matches.Length == 1 ? matches[0].Element(Ns + "TestMethod") : null;
-                        var name = MethodIdentity(method) ?? "テスト名未取得";
                         var stack = item.Element(Ns + "Output")?.Element(Ns + "ErrorInfo")?.Element(Ns + "StackTrace");
-                        failures.Add(new(name, Location(stack?.Value)));
+                        failures.Add(new(name ?? "テスト名未取得", Location(stack?.Value)));
                     }
                     break;
                 default: return null;
+            }
+            if (name != null && (items.ContainsKey(name) || items.Count < 1024))
+            {
+                var current = items.GetValueOrDefault(name) ?? new(name, 0, 0, 0);
+                items[name] = outcome switch
+                {
+                    "Passed" => current with { Passed = current.Passed + 1 },
+                    "Skipped" or "NotExecuted" => current with { Skipped = current.Skipped + 1 },
+                    _ => current with { Failed = current.Failed + 1 }
+                };
             }
         }
         if (passed + failed + skipped == 0 ||
             (int.TryParse((string?)counters.Attribute("total"), out int total) && total != passed + failed + skipped))
             return null;
-        return new(passed, failed, skipped, failures);
+        return new(passed, failed, skipped, failures, items.Values.ToArray());
     }
 
     private static string? MethodIdentity(XElement? method)
