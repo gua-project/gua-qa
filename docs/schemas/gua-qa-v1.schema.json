@@ -23,7 +23,7 @@
       "properties": {
         "origin": {
           "type": "string",
-          "default": "https://cloud.gua.orizika.com/",
+          "default": "https://cloud.gua-project.dev/",
           "pattern": "^https://[^/]+/?$"
         },
         "project": {
