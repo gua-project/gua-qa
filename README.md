@@ -1,6 +1,6 @@
 # Gua QA
 
-Gua QA は、ゲームを起動してテストを実行し、その結果を記録する .NET ツールです。Gua はゲームの UI を操作・観測する機能を提供し、Gua QA は「どのビルドを、どの端末で、どのテストにかけるか」を管理します。Gua.Testing で書いた UI テストや、Gua.Testing.Visual によるスクリーンショット比較を実行できます。ローカルで完結でき、チームで結果を共有したいときは Gua Cloud に接続できます。[Gua 本体](https://github.com/gua-project/gua)
+Gua QA は、ゲームを起動してテストを実行し、その結果を記録する .NET ツールです。[Gua](https://core.gua-project.dev/) はゲームの UI を操作・観測する機能を提供し、Gua QA は「どのビルドを、どの端末で、どのテストにかけるか」を管理します。Gua.Testing で書いた UI テストや、Gua.Testing.Visual によるスクリーンショット比較を実行できます。ローカルで完結でき、チームで結果を共有したいときは Gua Cloud に接続できます。
 
 ## 導入する
 
@@ -46,7 +46,7 @@ CLI がプロジェクトを Release ビルドし、テスト内に作った UI 
 
 ## Gua Cloud と連携する
 
-1. Gua Cloud の対象プロジェクトに Runner（テストを実行するマシン）を登録し、プロジェクト ID、Runner ID、登録資格情報を取得します。
+1. [Gua Cloud](https://cloud.gua-project.dev/) の対象プロジェクトに Runner（テストを実行するマシン）を登録し、プロジェクト ID、Runner ID、登録資格情報を取得します。
 2. QA を実行するユーザーで登録資格情報を保存します。Windows では資格情報マネージャーを使います。PowerShell 7 の例です。同じユーザー・接続先・プロジェクトで Playtest または QA から保存済みなら、この手順は省略できます。
 
    ```powershell

@@ -12,7 +12,7 @@ public sealed class CloudAuthCommandTests
     public async Task StoreReadsPipedCredentialAndPreservesItOnInvalidInput(bool specifyOrigin)
     {
         if (!OperatingSystem.IsWindows() && !OperatingSystem.IsMacOS()) return;
-        string origin = specifyOrigin ? "https://cloud.example" : "https://cloud.gua.orizika.com/";
+        string origin = specifyOrigin ? "https://cloud.example" : "https://cloud.gua-project.dev/";
         string project = Guid.NewGuid().ToString("N");
         var endpoint = new RunnerEndpoint(origin, project);
         var vault = RunnerCredentialStore.ForCurrentUser();
