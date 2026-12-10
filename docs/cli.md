@@ -204,3 +204,40 @@ gua-qa run --config ./gua-qa.json --profile desktop
 ```
 
 CLI は承認記録のプロジェクト・基準画像名・環境名・寸法を設定と照合し、さらに PNG の寸法と SHA-256 を検証してローカルキャッシュに保存します。承認記録の取得元は操作者が確認してください。取り込み後の比較はオフラインでも実行できます。Cloud で差し替えた基準画像を使うには、新しい承認を取り込みます。プロファイルで `sha256` を固定している場合、その指定が優先されます。
+
+### PR のマージ先に対応する Visual 基準画像
+
+PR 実行では Cloud がマージ先を指定します。たとえば同じプロファイル・画面でも、`main` 向け PR は `main`、`release/1.x` 向け PR は `release/1.x` の承認済み画像と比較します。テスト対象の `source.ref` と `source.commitSha` はそのままビルドに使います。Runner はマージ先や元コミットをこれらの値から推測しません。
+
+手動実行で同じ比較を行うには、プロファイルの `test.scenario` に次の値を設定します。
+
+```json
+{
+  "environment": "windows-gl",
+  "width": 640,
+  "height": 360,
+  "baselineBranch": "main",
+  "checkpoints": [{ "id": "settings-open" }]
+}
+```
+
+リリース用プロファイルでは `"baselineBranch": "release/1.x"` に変更します。単画面の `test.baseline` にも同じフィールドを指定できます。指定を省略した既存プロファイルは従来のローカルキャッシュと承認コマンドを使います。手動実行は指定ブランチでローカル承認・取り込み済みの版を優先し、固定したい場合は従来どおり `sha256` を指定します。ブランチを指定し、該当版がローカルになく、Cloud 接続を設定している場合は承認記録と PNG を問い合わせます。
+
+基準がなくてもテストは画面を撮影します。`envelope.json` の `visualCheckpoints[]` で対象ブランチと `baselineFailure` を確認してください。
+
+| baselineFailure | 対応 |
+| --- | --- |
+| `unapproved` | このブランチ・画面・環境・解像度の承認がありません。保存された `actual.png` をレビューし、対象ブランチに承認してから新しいジョブを開始します。 |
+| `fetch_failed` | 固定版を取得できません。接続先、資格情報、固定版の保管状況を確認します。 |
+| `verification_failed` | 承認記録または画像の検証に失敗しました。ブランチ、成果物 ID、元コミット、寸法、ダイジェストを確認します。 |
+
+別ブランチやブランチ未指定の画像には切り替えません。比較できた場合は `baselineSha256`、`baselineBranch`、承認記録に含まれる `baselineSourceCommitSha` を記録します。ローカル PNG を直接承認した場合、元コミットは不明です。Cloud に送るのは判定とこれらのメタデータです。実画像やローカルパスは自動送信しません。
+
+#### Runner と Cloud の固定版取得契約
+
+以下は [Cloud #62](https://github.com/gua-project/gua-cloud/issues/62) に必要な契約です。対応する Cloud の配備前は、ブランチ指定の自動取得・Run 登録は使用できません。
+
+* claim の `baselineBranch` が比較先を示し、`baselines` がそのジョブの開始時点で解決した版を保持します。配列の各要素は `name, environment, width, height, artifact, sha256, sourceCommitSha` を持ちます。たとえば `baselineBranch` が `release/1.x` で要素に `settings-open` がなければ、その画面は未承認です。Cloud は再試行にも同じ固定リストを返します。
+* Runner は `baselines:read` トークンで `GET /api/v1/projects/{project}/runner/baselines/{name}/{environment}/{width}/{height}` を呼びます。クエリには URL エンコードした `baselineBranch` と、固定版なら `artifact` と `sha256` を含めます。手動で SHA-256 のみ指定した場合はその版の承認を要求します。
+* 応答は既存の承認 JSON に `baselineBranch` と `sourceCommitSha` を追加した形式です。Runner はその記録の成果物 ID とダイジェストを指定し、同じ GET に `format=png` を追加して画像を取得します。固定版の取得が 404 でも現在の承認を引き直しません。
+* チェックポイントの Cloud 送信には Run v2 を使用します。#62 では `visualCheckpoints[]` に任意の `baselineBranch`、`baselineSourceCommitSha`、`baselineFailure` を追加する必要があります。撮影・比較の `reason` は既存の値を維持します。

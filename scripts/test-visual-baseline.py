@@ -98,3 +98,13 @@ with tempfile.TemporaryDirectory(prefix="gua-visual-") as temp:
     compare("pixel_difference", ["actual.png", "expected.png", "diff.png"], 1)
     baseline["environment"] = "another-renderer"
     compare("baseline_missing", ["actual.png"], 1)
+
+    # A branch-specific import must match the review, even when both PNGs have identical dimensions.
+    baseline.update(environment="test-renderer", baselineBranch="main", sha256=first)
+    actual.write_bytes(png(10))
+    import_record(record, 3)
+    commit = "a" * 40
+    import_record({**record, "baselineBranch": "main", "sourceCommitSha": commit}, 0)
+    branch_run = compare("matched", ["actual.png"], 0)
+    point, = json.loads((branch_run / "envelope.json").read_bytes())["visualCheckpoints"]
+    assert (point["baselineBranch"], point["baselineSourceCommitSha"], point["baselineSha256"]) == ("main", commit, first)

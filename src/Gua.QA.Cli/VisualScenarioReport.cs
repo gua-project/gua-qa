@@ -9,14 +9,14 @@ internal static class VisualScenarioReport
     private static readonly JsonSerializerOptions EnvelopeJson = new(Settings.Json) { RespectRequiredConstructorParameters = false };
 
     internal static VisualCheckpoint[] Read(LocalReport report, VisualScenario scenario,
-        IReadOnlyList<ArtifactReference> artifacts, List<ArtifactReference> baselines)
+        IReadOnlyList<ArtifactReference> artifacts, List<ArtifactReference> baselines, IReadOnlyDictionary<string, BaselineSupply> supplies, bool single = false)
     {
         var results = new List<VisualCheckpoint>();
         bool stopped = false;
         foreach (var point in scenario.Checkpoints)
         {
             string prefix = $"visual/check-{point.Id}/";
-            var files = artifacts.Where(a => a.Path.StartsWith(prefix, StringComparison.Ordinal)).ToArray();
+            var files = single ? artifacts.ToArray() : artifacts.Where(a => a.Path.StartsWith(prefix, StringComparison.Ordinal)).ToArray();
             var baseline = baselines.Find(a => a.Path == $"baseline/test-{point.Id}/env-{scenario.Environment}.png");
             string reason = "not_run";
             long? pixels = null;
@@ -49,7 +49,7 @@ internal static class VisualScenarioReport
             stopped = reason is "not_run" or "unreachable" or "capture_failed";
             results.Add(new(point.Id, scenario.Environment, scenario.Width, scenario.Height,
                 reason switch { "matched" => "passed", "not_run" => "skipped", _ => "failed" },
-                reason, pixels, baseline?.Sha256, files));
+                reason, pixels, baseline?.Sha256, files, supplies[point.Id].Branch, supplies[point.Id].SourceCommitSha, supplies[point.Id].Failure));
         }
         return results.ToArray();
     }
@@ -65,7 +65,7 @@ internal static class VisualScenarioReport
             throw new InvalidDataException("Run does not match the visual profile.");
         var point = scenario.Checkpoints.FirstOrDefault(p => p.Id == checkpoint);
         var result = envelope.VisualCheckpoints?.FirstOrDefault(p => p.Id == checkpoint);
-        if (point == null || result == null || result.Environment != scenario.Environment ||
+        if (point == null || result == null || result.BaselineBranch != scenario.BaselineBranch || result.Environment != scenario.Environment ||
             result.Width != scenario.Width || result.Height != scenario.Height)
             throw new InvalidDataException("Checkpoint baseline key does not match the reviewed Run.");
         var actual = result.Artifacts.Where(a => a.Kind == "image" && a.RunId == runId &&
@@ -75,6 +75,6 @@ internal static class VisualScenarioReport
             !image.Sha256.Equals(digest, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Expected the reviewed actual image of this checkpoint.");
         using var input = report.OpenArtifact(image.Path);
-        return new LocalBaselines(settings.StateDirectory, scenario.Baseline(point)).Approve(input, digest);
+        return new LocalBaselines(settings.StateDirectory, scenario.Baseline(point), settings.Cloud).Approve(input, digest);
     }
 }
