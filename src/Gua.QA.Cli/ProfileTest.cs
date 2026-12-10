@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using System.Text.Json;
 using Gua.Cloud.Client;
@@ -67,29 +66,34 @@ internal sealed class ProfileTest(Settings settings, string profileId, Profile p
             foreach (var point in checkpoints)
                 Console.WriteLine($"{point.Id}: {point.Status} ({point.Reason})");
         Console.WriteLine(Path.Combine(directory, "result.json"));
+        var qa = profile.Test.Type is "ui" or "visual";
+        var outbox = new QaRunOutbox(settings.StateDirectory);
+        if (qa && (profile.Output == "cloud" || !cloudAssignment))
+            outbox.Prepare(QaRunV2(envelope), profile.Output == "cloud" ? reporter!.RegistrationKey : null);
         if (profile.Output == "local")
         {
             await report.SaveTransferAsync(TransferStatus.LocalOnly, token);
             return new(exit);
         }
 
+        if (qa)
+        {
+            try
+            {
+                await outbox.SendAsync(attempt.RunId, reporter!, false, token, retryLiveJob: cloudAssignment);
+                return new(exit, attempt.RunId);
+            }
+            catch (Exception e) when (!token.IsCancellationRequested && e is (HttpRequestException or IOException or
+                InvalidDataException or UnauthorizedAccessException or OperationCanceledException or NotSupportedException or
+                System.ComponentModel.Win32Exception or System.Security.Cryptography.CryptographicException))
+            {
+                Console.Error.WriteLine($"Cloud transfer failed for Run {attempt.RunId}. Retry with 'gua-qa runs retry --config <file> --run {attempt.RunId}'.");
+                return new(exit);
+            }
+        }
         await report.SaveTransferAsync(TransferStatus.Pending, token);
         JobResult submitted;
-        try
-        {
-            if (checkpoints != null)
-            {
-                await reporter!.SubmitRunAsync(VisualRun(envelope), token);
-                submitted = new(exit, attempt.RunId);
-            }
-            else if (profile.Test.Type is "ui" or "visual" && !File.Exists(Path.Combine(directory, "cloud-run.json")))
-            {
-                var run = AnalyticsRun(attempt, envelope);
-                await reporter!.SubmitRunAsync(run, token);
-                submitted = new(exit, attempt.RunId);
-            }
-            else submitted = await SubmitCloudRunAsync(reporter!, directory, attempt, context.Product, exit, token, profile.Test.Type, uiCases);
-        }
+        try { submitted = await SubmitCloudRunAsync(reporter!, directory, attempt, context.Product, exit, token); }
         catch
         {
             await report.SaveTransferAsync(TransferStatus.Failed, CancellationToken.None);
@@ -157,7 +161,7 @@ internal sealed class ProfileTest(Settings settings, string profileId, Profile p
         return profile.Test.Baseline != null && baselineImage == null && process.ExitCode == 0 ? 1 : process.ExitCode;
     }
 
-    internal static JsonElement VisualRun(ReportEnvelope envelope)
+    internal static JsonElement QaRunV2(ReportEnvelope envelope)
     {
         var env = envelope.Environment;
         string os = env.Platform == "iOS" ? "iOS" : OperatingSystem.IsWindows() ? "Windows" :
@@ -168,39 +172,17 @@ internal sealed class ProfileTest(Settings settings, string profileId, Profile p
             commitSha = envelope.CommitSha?.ToLowerInvariant(), assignment = envelope.JobId == null ? null : new { envelope.JobId, envelope.AttemptId },
             startedAt = Utc(envelope.StartedAt), finishedAt = Utc(envelope.FinishedAt), envelope.Status, envelope.ExitCode,
             transferStatus = "Pending", artifacts = Array.Empty<string>(),
-            visualCheckpoints = envelope.VisualCheckpoints!.Select(p => new { p.Id, p.Status, p.Reason, p.DifferentPixels,
-                p.BaselineSha256, p.BaselineBranch, p.BaselineSourceCommitSha,
-                baselineFailure = p.BaselineBranch == null ? null : p.BaselineFailure }) }, VisualJson)!;
+            envelope.UiCases,
+            visualCheckpoints = envelope.VisualCheckpoints?.Select(p => new { p.Id, p.Status, p.Reason, p.DifferentPixels,
+                p.BaselineSha256, p.BaselineBranch, baselineSourceCommit = p.BaselineSourceCommitSha }) }, QaRunJson)!;
         body["postProcessingComplete"] = null;
         return JsonSerializer.SerializeToElement(body);
     }
 
-    private static readonly JsonSerializerOptions VisualJson = new(Settings.Json)
+    private static readonly JsonSerializerOptions QaRunJson = new(Settings.Json)
     {
         DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
     };
-
-    private JsonElement AnalyticsRun(JobAttempt attempt, ReportEnvelope envelope)
-    {
-        var exit = envelope.ExitCode;
-        var environment = envelope.Environment;
-        if (exit is not (0 or 1))
-            throw new InvalidDataException("A nonstandard adapter exit requires a matching cloud-run.json.");
-        static string Digest(object data) => Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(data, Settings.Json)));
-        string scenario = char.IsAsciiLetterOrDigit(profileId[0]) ? profileId : "profile-" + Digest(profileId);
-        var runId = envelope.RunId;
-        var status = exit == 0 ? "Passed" : "Failed";
-        var reason = exit == 0 ? "GoalSatisfied" : "FailureCondition";
-        var os = profile.Ios != null ? "iOS" : OperatingSystem.IsWindows() ? "Windows" :
-            OperatingSystem.IsMacOS() ? "macOS" : OperatingSystem.IsLinux() ? "Linux" : "Other";
-        return JsonSerializer.SerializeToElement(new SharedRun(
-            1, runId, attempt.Assignment.Trigger ?? "manual",
-            environment.BuildSha256.ToLowerInvariant(), envelope.CommitSha?.ToLowerInvariant(), scenario,
-            "1", Digest(profile.Test), Digest(new { environment.DeviceId, environment.Platform, variant = profile.Test.Baseline?.Environment ?? profile.Test.Scenario?.Environment }),
-            new Device("device-" + environment.DeviceId.ToString("N"), os),
-            new Outcome(runId, status, reason, "Condition", true), new CliExit(runId, status, reason, exit, true),
-            "ready", null, envelope.TestType, envelope.UiCases), Settings.Json);
-    }
 
     // Only the existing external-run JSON contract can be submitted. Product output and attachments stay local.
     private sealed record Device(string Id, string Os);
@@ -216,7 +198,7 @@ internal sealed class ProfileTest(Settings settings, string profileId, Profile p
         UiCaseSummary? UiCases = null);
 
     internal static async Task<JobResult> SubmitCloudRunAsync(RunnerCloudClient client, string directory, JobAttempt attempt,
-        VerifiedProduct product, int exit, CancellationToken token, string? testType = null, UiCaseSummary? uiCases = null)
+        VerifiedProduct product, int exit, CancellationToken token)
     {
         using var input = File.OpenRead(Path.Combine(directory, "cloud-run.json"));
         if (input.Length > 16384) throw new InvalidDataException("Cloud summary exceeds 16 KiB.");
@@ -239,9 +221,8 @@ internal sealed class ProfileTest(Settings settings, string profileId, Profile p
             Settings.Hash(run.Report.Sha256, 64);
             if (run.Report.Bytes <= 0) throw new InvalidDataException("Invalid report size.");
         }
-        var kind = testType is "ui" or "visual" ? testType : null;
-        if (run.TestType != null && run.TestType != kind) throw new InvalidDataException("Cloud summary test type mismatch.");
-        await client.SubmitRunAsync(JsonSerializer.SerializeToElement(run with { TestType = kind, UiCases = uiCases }, Settings.Json), token);
+        if (run.TestType != null) throw new InvalidDataException("Cloud summary test type mismatch.");
+        await client.SubmitRunAsync(JsonSerializer.SerializeToElement(run with { UiCases = null }, Settings.Json), token);
         return new(exit, run.RunId);
     }
 }

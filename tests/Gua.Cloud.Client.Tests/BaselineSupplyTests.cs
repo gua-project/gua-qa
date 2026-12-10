@@ -100,9 +100,9 @@ public sealed class BaselineSupplyTests
             "release/1.x", Pin.SourceCommitSha);
         var run = new ReportEnvelope("run", "visual", new("desktop", Guid.NewGuid(), "Windows", Pin.Sha256),
             new string('a', 40), DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, "passed", 0, [], VisualCheckpoints: [point]);
-        var payload = ProfileTest.VisualRun(run);
+        var payload = ProfileTest.QaRunV2(run);
         var result = payload.GetProperty("visualCheckpoints")[0];
-        Assert.Equal(Pin.SourceCommitSha, result.GetProperty("baselineSourceCommitSha").GetString());
+        Assert.Equal(Pin.SourceCommitSha, result.GetProperty("baselineSourceCommit").GetString());
         Assert.Equal(Pin.Sha256, result.GetProperty("baselineSha256").GetString());
         Assert.Equal(point.BaselineBranch, result.GetProperty("baselineBranch").GetString());
         Assert.Equal(run.CommitSha, payload.GetProperty("commitSha").GetString());

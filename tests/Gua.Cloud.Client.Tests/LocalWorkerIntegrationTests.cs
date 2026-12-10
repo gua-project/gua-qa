@@ -22,7 +22,7 @@ public sealed class LocalWorkerIntegrationTests
         }
     }
     private sealed record Fixture(string Origin, string Project, string Runner, string Registration,
-        string Job, string? AnalyticsConfig, bool VerifyLog, string? VisualState, string VideoPath, string CertificateSha256, string CommitSha);
+        string Job, string? AnalyticsConfig, bool VerifyLog, string? VisualState, string VideoPath, string CertificateSha256, string CommitSha, string? QaV2 = null, string? UiAssembly = null);
     private sealed class Credential(string secret) : IRunnerCredentialSource
     {
         public byte[] Read(RunnerEndpoint endpoint) => Encoding.ASCII.GetBytes(secret);
@@ -96,6 +96,54 @@ public sealed class LocalWorkerIntegrationTests
                 "../../..", OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet"));
             if (exe.LinkTarget != null) exe = (FileInfo)exe.ResolveLinkTarget(true)!;
             string digest = Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(exe.FullName)));
+            if (f.QaV2 is "ui" or "visual")
+            {
+                Guid device = Guid.NewGuid();
+                var source = new Existing(exe.Name, exe.Name, digest, f.CommitSha);
+                var test = f.QaV2 == "ui" ? new TestSpec("ui", Assembly: f.UiAssembly!)
+                    : new TestSpec("visual", exe.FullName, ["--list-sdks"]);
+                var spec = new Profile(source, test, device, "cloud");
+                var config = new Settings(1, exe.DirectoryName!, root.FullName, new() { ["phase1"] = spec });
+                LocalJobProfile Bind(bool assigned) => new(f.Project, "phase1", new(Path.Combine(root.FullName, "devices"), exe.DirectoryName!),
+                    new ExistingProduct(new(exe.Name, exe.Name, digest, f.CommitSha)), new LocalProcessDevice(device, "--list-sdks"),
+                    new StartMode.Launch(), TimeSpan.FromSeconds(30), new ProfileTest(config, "phase1", !assigned && f.QaV2 == "visual" ? spec with { Output = "local" } : spec, reports, assigned).ExecuteAsync);
+                var manual = new JobAssignment("local", "local", "phase1");
+                var manualId = Guid.NewGuid().ToString("N");
+                var local = new Gua.Reporting.LocalReport(Path.Combine(root.FullName, "runs"), manualId);
+                // A legacy adapter output must never override the QA report.
+                await File.WriteAllTextAsync(Path.Combine(local.DirectoryPath, "cloud-run.json"), "invalid legacy file");
+                var png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGMIAAAAUgBR9yHZtwAAAABJRU5ErkJggg==");
+                var imageSha = Convert.ToHexStringLower(SHA256.HashData(png));
+                if (f.QaV2 == "visual")
+                {
+                    await File.WriteAllBytesAsync(Path.Combine(local.DirectoryPath, "actual.png"), png);
+                    await File.WriteAllTextAsync(Path.Combine(local.DirectoryPath, "artifacts.json"), JsonSerializer.Serialize(new[] {
+                        new Gua.Reporting.ArtifactReference(manualId, "image", "actual.png", png.Length, imageSha) }, Settings.Json));
+                }
+                var result = await Bind(false).Prepare(manual)!(new(manual, manualId), default);
+                Assert.Equal(0, result.ExitCode);
+                Assert.Null(result.RegisteredRunId);
+                var primaryPath = Path.Combine(local.DirectoryPath, "result.json");
+                var primary = await File.ReadAllBytesAsync(primaryPath);
+                if (f.QaV2 == "visual")
+                {
+                    var outbox = new Gua.Reporting.Cloud.ArtifactOutbox(root.FullName, reports);
+                    var id = await outbox.SendReviewedAsync(manualId, "image", imageSha);
+                    await File.WriteAllTextAsync(Path.Combine(Path.GetDirectoryName(path)!, "approved-id.txt"), id);
+                    await Assert.ThrowsAsync<HttpRequestException>(() =>
+                        new QaRunOutbox(root.FullName).SendAsync(manualId, reports, false, default));
+                }
+                async Task<string?> Transfer() => JsonSerializer.Deserialize<JsonElement>(
+                    await File.ReadAllBytesAsync(Path.Combine(local.DirectoryPath, "transfer.json"))).GetProperty("status").GetString();
+                Assert.Equal("Failed", await Transfer());
+                await new QaRunOutbox(root.FullName).SendAsync(manualId, reports, true, default);
+                Assert.Equal("Submitted", await Transfer());
+                Assert.Equal(primary, await File.ReadAllBytesAsync(primaryPath));
+                var qaWorker = new CloudJobWorker(jobs, Path.Combine(root.FullName, "jobs"), [Bind(true)]);
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+                await qaWorker.PollAsync(timeout.Token);
+                return;
+            }
             var profile = new LocalJobProfile(f.Project, "phase1", new(Path.Combine(root.FullName, "devices"), exe.DirectoryName!),
                 new ExistingProduct(new(exe.Name, exe.Name, digest, f.CommitSha)), new LocalProcessDevice(Guid.NewGuid(), "--list-sdks"),
                 new StartMode.Launch(), TimeSpan.FromSeconds(30), async (attempt, context, ct) =>

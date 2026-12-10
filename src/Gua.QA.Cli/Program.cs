@@ -24,6 +24,7 @@ internal static class Program
         gua-qa baseline approve --config <file> --profile <id> --run <id> --checkpoint <id> --reviewed-sha256 <digest>
         gua-qa baseline import --config <file> --profile <id> --png <file> --approval <json> [--checkpoint <id>]
         gua-qa baseline approve --config <file> --profile <id> --png <file> --reviewed-sha256 <digest>
+        gua-qa runs send|retry --config <file> --run <id>
         gua-qa artifacts retry --config <file>
         gua-qa --version
         """;
@@ -53,6 +54,7 @@ internal static class Program
         if (args is ["cloud", "enable", ..])
             return await CloudEnable.ExecuteAsync(args[2..], stop.Token);
         bool deviceCommand = args is ["device", "register" or "update", "--config", _, "--name", _, "--device", _];
+        bool runTransfer = args is ["runs", "send" or "retry", "--config", _, "--run", _];
         bool artifactCommand = args is ["artifacts", "retry", "--config", _] or
             ["artifacts", "send", "--config", _, "--run", _, "--kind", "report" or "video" or "image" or "log", "--reviewed-sha256", _];
         bool approveBaseline = args is ["baseline", "approve", "--config", _, "--profile", _, "--png", _, "--reviewed-sha256", _] or
@@ -60,7 +62,7 @@ internal static class Program
             ["baseline", "import", "--config", _, "--profile", _, "--png", _, "--approval", _, "--checkpoint", _] or
             ["baseline", "import", "--config", _, "--profile", _, "--png", _, "--approval", _];
         bool uiProject = args is ["run", "--ui-project", _];
-        if (!uiProject && !approveBaseline && !deviceCommand && !artifactCommand && args is not (["validate" or "listen", "--config", _] or ["run", "--config", _, "--profile", _]))
+        if (!runTransfer && !uiProject && !approveBaseline && !deviceCommand && !artifactCommand && args is not (["validate" or "listen", "--config", _] or ["run", "--config", _, "--profile", _]))
         {
             Console.Error.WriteLine(Usage);
             return 2;
@@ -70,9 +72,9 @@ internal static class Program
         try
         {
             config = uiProject ? await LocalUiProject.BuildAsync(args[2], stop.Token)
-                : Settings.Read(args[deviceCommand || artifactCommand || approveBaseline ? 3 : 2]);
+                : Settings.Read(args[runTransfer || deviceCommand || artifactCommand || approveBaseline ? 3 : 2]);
             if (runProfile != null && !config.Profiles.ContainsKey(runProfile)) throw new InvalidDataException("Unknown profile.");
-            if ((args[0] == "listen" || artifactCommand) && config.Cloud == null) throw new InvalidDataException("Cloud settings required.");
+            if ((args[0] == "listen" || artifactCommand || runTransfer) && config.Cloud == null) throw new InvalidDataException("Cloud settings required.");
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { return 4; }
         catch (Exception e) when (uiProject && e is (IOException or Win32Exception or UnauthorizedAccessException))
@@ -113,6 +115,13 @@ internal static class Program
                     Console.WriteLine(approval.Sha256.ToLowerInvariant());
                 }
                 else Console.WriteLine(cache.Approve(args[7], args[9]));
+                return 0;
+            }
+            if (runTransfer)
+            {
+                using var client = Connect(config.Cloud!, RunnerPermissions.SubmitRuns);
+                await new QaRunOutbox(config.StateDirectory).SendAsync(args[5], client, args[1] == "retry", stop.Token);
+                Console.WriteLine(args[5]);
                 return 0;
             }
             if (artifactCommand)
