@@ -150,7 +150,37 @@ gua-qa baseline approve --config ./gua-qa.json --profile desktop --png $png --re
 
 アダプターでは `GUA_QA_BASELINE_DIRECTORY` を `ScreenshotOptions.BaselineDirectory`、`GUA_QA_BASELINE_VARIANT` を `BaselineVariant`、`GUA_QA_BASELINE_NAME` を比較名として `GuaVisualAssertions.ExpectScreenshotAsync` に渡します。通常の比較では `UpdateBaselines` は既定値の false を使います。
 
-[Visual アダプターのサンプル](../examples/Gua.VisualAdapter/Program.cs) は、引数で指定した撮影済み PNG を Gua.Testing.Visual で比較し、実画像・差分画像・判定理由を Run の成果物に登録します。リポジトリ直下で `dotnet build Gua.QA.slnx -c Release`、続いて `python scripts/test-visual-baseline.py` を実行すると、一時ディレクトリで初回の欠損から承認、再比較、過去版の指定までを試せます。
+### 実ゲームで設定画面を撮影する
+
+[SettingsVisual](../examples/SettingsVisual/Program.cs) は Godot のタイトル画面で「Open settings」を押し、設定パネルのフェードが完了して見出しが表示されるのを待ちます。その時点のフレーム番号を Gua の撮影 API に渡し、後続フレームのビューポートを 640 × 360 で比較します。
+
+.NET 10 SDK、PowerShell 7、デスクトップ描画が可能な Godot 4.7 と [Gua 1.4.2 の Godot アドオン](https://github.com/gua-project/gua/releases/tag/gua-v1.4.2) を用意してください。`gua-godot-addon-v1.4.2.zip` を展開し、次の例のパスを手元のものに置き換えます。Windows では Godot 本体の exe を指定します（`_console.exe` は別プロセスを起動するため使えません）。
+
+```powershell
+dotnet build Gua.QA.slnx -c Release
+$config = ./examples/SettingsVisual/New-Profile.ps1 -Directory ./settings-demo -Godot C:/Godot/Godot_v4.7-stable_win64.exe -GuaAddon C:/Gua/addons/gua
+gua-qa run --config $config --profile desktop
+```
+
+初回の終了コードは 1 です。表示された `result.json` と同じ Run の `comparison` 以下を開き、`comparison.json` の理由が `baseline_missing`、`actual.png` が設定画面であることを確認します。確認した画像を承認して再実行します。
+
+```powershell
+$png = '<確認した actual.png のパス>'
+gua-qa baseline approve --config $config --profile desktop --png $png --reviewed-sha256 (Get-FileHash $png).Hash
+gua-qa run --config $config --profile desktop
+```
+
+同じ描画環境なら `matched` で成功します。次に設定ファイルの `gameArguments` 配列の末尾へ `"--changed"` を追加し、もう一度実行します。設定パネルが緑色になり、`pixel_difference`、差分画素数、`actual.png`、`expected.png`、`diff.png` が残ります。使った基準画像の SHA-256 は `envelope.json` の `approved-baseline` で確認できます。ゲームはループバックの 18765 番ポートを使います。使用中ならプロファイル生成時に `-Port` で変更してください。
+
+Cloud で確認する場合は、Runner 資格情報を登録し、次のコマンドで Cloud 出力を有効にして再実行します。実行履歴で同じ Run ID の合否を確認できます。画像は自動送信されません。共有する画像ごとに内容をレビューし、その Run の `envelope.json` に記録された SHA-256 を指定してください。送信後は対象 Run の画像一覧から参照できます。
+
+```powershell
+gua-qa cloud enable --config $config --profile desktop --project <project> --runner-id <runnerId>
+gua-qa run --config $config --profile desktop
+gua-qa artifacts send --config $config --run <runId> --kind image --reviewed-sha256 <sha256>
+```
+
+開発時は `python scripts/test-settings-visual.py --godot <Godot本体> --addon <addons/gua>` で実描画の3ケースを一時ディレクトリで検証できます。`python scripts/test-visual-baseline.py` はテスト用画像で承認、版指定、インポートを検証します。
 
 ### Cloud でレビューした基準画像を取り込む
 

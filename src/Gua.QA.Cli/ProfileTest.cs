@@ -44,9 +44,10 @@ internal sealed class ProfileTest(Settings settings, string profileId, Profile p
         var finishedAt = DateTimeOffset.UtcNow;
         var environment = new ReportEnvironment(profileId, context.DeviceId,
             profile.Ios != null ? "iOS" : System.Runtime.InteropServices.RuntimeInformation.OSDescription, context.Product.Sha256);
-        await report.SaveAsync(new(attempt.RunId, profile.Test.Type, environment, context.Product.CommitSha,
+        var envelope = new ReportEnvelope(attempt.RunId, profile.Test.Type, environment, context.Product.CommitSha,
             startedAt, finishedAt, exit == 0 ? "passed" : "failed", exit, artifacts,
-            cloudAssignment ? attempt.Assignment.JobId : null, cloudAssignment ? attempt.Assignment.AttemptId : null, uiCases), token);
+            cloudAssignment ? attempt.Assignment.JobId : null, cloudAssignment ? attempt.Assignment.AttemptId : null, uiCases);
+        await report.SaveAsync(envelope, token);
         string stage = Path.Combine(directory, Path.GetRandomFileName());
         try
         {
@@ -68,7 +69,7 @@ internal sealed class ProfileTest(Settings settings, string profileId, Profile p
         {
             if (profile.Test.Type is "ui" or "visual" && !File.Exists(Path.Combine(directory, "cloud-run.json")))
             {
-                var run = AnalyticsRun(attempt, context.Product, environment, exit, uiCases);
+                var run = AnalyticsRun(attempt, envelope);
                 await reporter!.SubmitRunAsync(run, token);
                 submitted = new(exit, attempt.RunId);
             }
@@ -117,24 +118,26 @@ internal sealed class ProfileTest(Settings settings, string profileId, Profile p
         return (profile.Test.Baseline != null && baselineImage == null && process.ExitCode == 0 ? 1 : process.ExitCode, baselineImage);
     }
 
-    private JsonElement AnalyticsRun(JobAttempt attempt, VerifiedProduct product, ReportEnvironment environment, int exit, UiCaseSummary? uiCases)
+    private JsonElement AnalyticsRun(JobAttempt attempt, ReportEnvelope envelope)
     {
+        var exit = envelope.ExitCode;
+        var environment = envelope.Environment;
         if (exit is not (0 or 1))
             throw new InvalidDataException("A nonstandard adapter exit requires a matching cloud-run.json.");
         static string Digest(object data) => Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(data, Settings.Json)));
         string scenario = char.IsAsciiLetterOrDigit(profileId[0]) ? profileId : "profile-" + Digest(profileId);
-        var runId = attempt.RunId;
+        var runId = envelope.RunId;
         var status = exit == 0 ? "Passed" : "Failed";
         var reason = exit == 0 ? "GoalSatisfied" : "FailureCondition";
         var os = profile.Ios != null ? "iOS" : OperatingSystem.IsWindows() ? "Windows" :
             OperatingSystem.IsMacOS() ? "macOS" : OperatingSystem.IsLinux() ? "Linux" : "Other";
         return JsonSerializer.SerializeToElement(new SharedRun(
             1, runId, attempt.Assignment.Trigger ?? "manual",
-            product.Sha256.ToLowerInvariant(), product.CommitSha?.ToLowerInvariant(), scenario,
+            environment.BuildSha256.ToLowerInvariant(), envelope.CommitSha?.ToLowerInvariant(), scenario,
             "1", Digest(profile.Test), Digest(new { environment.DeviceId, environment.Platform, variant = profile.Test.Baseline?.Environment }),
             new Device("device-" + environment.DeviceId.ToString("N"), os),
             new Outcome(runId, status, reason, "Condition", true), new CliExit(runId, status, reason, exit, true),
-            "ready", null, profile.Test.Type, uiCases), Settings.Json);
+            "ready", null, envelope.TestType, envelope.UiCases), Settings.Json);
     }
 
     // Only the existing external-run JSON contract can be submitted. Product output and attachments stay local.
