@@ -51,9 +51,22 @@ Git の `repository` には、ローカルリポジトリの絶対パスまた�
 アダプターの作業ディレクトリは Run 専用の `stateDirectory/runs/<runId>/` です。CLI は環境変数 `GUA_QA_RUN_ID`、`GUA_QA_DEVICE_ID`、デスクトップの `GUA_QA_PROCESS_ID`、`GUA_QA_PRODUCT`、`GUA_QA_BUILD_SHA256`、`GUA_QA_COMMIT_SHA`、`GUA_QA_TRIGGER`、`GUA_QA_OUTPUT`（出力先）、`GUA_QA_OUTPUT_MODE` を渡します。アダプターの終了コードは 0〜99 で、0 が成功を表します。範囲外の値は失敗として 1 に変換します。
 
 - `output: "local"` が既定値です。テストが終了すると同ディレクトリの `result.json` に Run ID、プロファイル、テスト種別、検証済み SHA-256、コミット、テスト終了コードを保存し、そのパスを表示します。
-- `output: "cloud"` の UI・Visual テストはローカル結果を保存し、プロファイル名、ビルドのハッシュ、確認できたコミット、端末、合否を Cloud の実行履歴へ送ります。終了コード 0 は成功、1 は失敗です。テスト設定と環境の識別には SHA-256 を使います。TRX や画像の本体はローカルに保存され、画像の共有には別途レビューと送信が必要です。
-- アダプターが `cloud-run.json` を生成した場合は引き続きその結果を照合して送信します。Playtest と独自の終了コードを使うアダプターにはこのファイルが必要です。最大16 KiB の external-run v1 メタデータに、実行と一致する runId、trigger、commitSha、終了コードを指定してください。
+- `output: "cloud"` の UI・Visual テストは、ローカルの共通レポートから Run v2 を生成します。UTC の開始・終了時刻、プロファイル、端末 GUID、対象 OS、ビルドの SHA-256、確認できたコミット、合否と終了コードを送ります。Cloud Job では Job ID と Attempt ID も含みます。UI のケース内訳と Visual の画面別結果は取得できた場合だけ送ります。チェックポイントのない Visual も v2 です。
+- UI・Visual はアダプターの `cloud-run.json` を読みません。初回送信に TRX・画像本体やローカルパスは含まれません。成果物を共有する場合は別途レビューして送信します。Playtest など従来形式を使うテストでは、実行と一致する Run ID、trigger、commitSha、終了コードを含む最大 16 KiB の external-run v1 形式の `cloud-run.json` が必要です。
 - `cloud` には `project` と `runnerId` を設定します。`origin` の既定値は `https://cloud.gua-project.dev/` です。独自の HTTPS 接続先は `cloud enable` と `cloud-auth store` の両方に `--origin <origin>` で指定します。Windows の Runner では、PowerShell 7 で `Read-Host -MaskInput | gua-qa cloud-auth store --project <project>` を実行して登録資格情報を保存します。同じ Windows ユーザー・接続先・プロジェクトに保存済みの資格情報は Playtest と共有されます。macOS では Runner ユーザーのキーチェーンに保存します。入力例は [README の Cloud 連携手順](../README.md#gua-cloud-と連携する)を参照してください。`listen` も同じユーザーで起動し、そのキーチェーンをロック解除しておきます。どちらの OS でも同じ登録コマンドで更新できます。ローカル出力での手動実行には Cloud 設定も資格情報も不要です。
+
+### 成果物を確認してから Run を公開する
+
+画像などの Cloud ID を Run 本文に含めたい場合は、UI・Visual を `output: "local"` で手動実行します。成果物を確認した後、同じ `stateDirectory` と Cloud の接続設定を使って次の順に送ります。
+
+```powershell
+gua-qa artifacts send --config ./gua-qa.json --run <runId> --kind image --reviewed-sha256 <digest>
+gua-qa runs send --config ./gua-qa.json --run <runId>
+```
+
+Run の初回送信時には、その Run について同じ接続先・プロジェクト・Runner が送信を完了した成果物の ID だけを本文に含めます（最大32個）。未承認のファイルや送信待ちの成果物は含めません。`output: "cloud"` は実行直後に送信します。後から承認した成果物は既存の成果物送信経路で共有でき、確定済みの Run 本文は変わりません。
+
+Run の転送に失敗した場合は `gua-qa runs retry --config ./gua-qa.json --run <runId>` で再送できます。元の Run ディレクトリと `stateDirectory/run-outbox/` を保持してください。テストは再実行せず、同じ登録先に同じ Run ID と初回の本文を送ります。送信済みの Run は再登録しません。この機能は送信用の記録を作成する本バージョン以降の Run が対象です。転送結果は `transfer.json` に記録し、テストの合否と終了コードは保持します。Cloud Job は割当が有効な間に一時的な通信失敗を最大2回再試行します。Cloud が受理する前に割当が終了した場合、後からその割当で新規登録することはできません。
 
 ## Gua.Testing の UI テストを実行する
 
@@ -99,7 +112,7 @@ UI ツリー、Visual の比較画像、Playtest のトレースなどは、ア�
 
 パスは出力ディレクトリを起点とし、区切りには `/` を使います。CLI は各ファイルのサイズと SHA-256 を照合します。リンクやディレクトリ外を指す参照、内容が一致しない参照はエラーになります。マニフェストを省略すると成果物参照は空になります。
 
-転送状態は `transfer.json` で確認できます。ローカル保存のみの場合は `LocalOnly`、Cloud 送信開始時は `Pending`、受理を確認した場合は `Submitted`、送信処理が失敗した場合は `Failed` です。送信時には既存の Cloud サマリーを使用します。成果物はローカルに保存され、送信状態が変わっても記録済みの合否は保持されます。
+転送状態は `transfer.json` で確認できます。ローカル保存のみの場合は `LocalOnly`、Cloud 送信開始時は `Pending`、受理を確認した場合は `Submitted`、送信処理が失敗した場合は `Failed` です。UI・Visual の送信には Run v2 を使用します。成果物はローカルに保存され、送信状態が変わっても記録済みの合否は保持されます。
 
 ## 承認済みの成果物を Cloud に送る
 

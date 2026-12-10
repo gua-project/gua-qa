@@ -21,6 +21,25 @@ public sealed class ArtifactOutbox(string stateDirectory, RunnerCloudClient clie
         }
     }
 
+    // Only completed transfers for this registration and this exact Run are eligible.
+    public IReadOnlyList<Guid> CompletedIds(string runId)
+    {
+        if (!Regex.IsMatch(runId, @"\A[A-Za-z0-9_-]{1,128}\z")) throw new ArgumentException("Invalid run ID.");
+        if (!Directory.Exists(Queue)) return [];
+        var ids = new SortedSet<Guid>();
+        foreach (string receipt in Directory.EnumerateFiles(Queue, runId + ".*.receipt"))
+        {
+            var parts = Path.GetFileName(receipt).Split('.');
+            if (parts.Length != 4 || parts[0] != runId || parts[3] != "receipt") continue;
+            _ = new Approval(runId, parts[1], parts[2]).Key();
+            if (!Guid.TryParseExact(File.ReadAllText(receipt), "D", out var id) || id == Guid.Empty)
+                throw new InvalidDataException("Invalid completed artifact ID.");
+            ids.Add(id);
+            if (ids.Count > 32) throw new InvalidDataException("A QA Run can reference at most 32 completed artifacts.");
+        }
+        return ids.ToArray();
+    }
+
     public async Task<string> SendReviewedAsync(string runId, string kind, string sha256, CancellationToken token = default)
     {
         var approval = new Approval(runId, kind, sha256.ToLowerInvariant());

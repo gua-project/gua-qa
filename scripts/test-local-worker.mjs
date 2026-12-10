@@ -22,6 +22,8 @@ const config = JSON.parse(readFileSync("wrangler.json"));
 const { createTestHarness } = createRequire(join(cloud, "package.json"))("wrangler");
 const harness = createTestHarness({ workers: [{ config: { name: "qa-phase1", main: config.main,
   compatibility_date: config.compatibility_date, d1_databases: config.d1_databases, r2_buckets: config.r2_buckets } }] });
+const qaV2 = process.argv.slice(4).find(a => ["--v2-ui", "--v2-visual"].includes(a))?.slice(5);
+const submissions = new Map();
 let server;
 try {
   const cert = join(dir, "leaf.pem"), key = join(dir, "leaf.key");
@@ -44,6 +46,15 @@ try {
       for await (const part of req) body.push(part);
       const reply = await worker.fetch(origin + req.url, { method: req.method, headers: req.headers,
         body: body.length ? Buffer.concat(body) : undefined });
+      if (qaV2 && req.method === "POST" && req.url.endsWith("/runner/runs") && reply.ok) {
+        const bytes = Buffer.concat(body);
+        const { runId } = JSON.parse(bytes);
+        const previous = submissions.get(runId) ?? [];
+        previous.push(bytes);
+        submissions.set(runId, previous);
+        // Simulate a gateway losing the first successful response after D1 committed.
+        if (previous.length === 1) { res.writeHead(502); res.end(); return; }
+      }
       res.writeHead(reply.status, Object.fromEntries(reply.headers));
       res.end(Buffer.from(await reply.arrayBuffer()));
     } catch { res.writeHead(502); res.end(); }
@@ -94,9 +105,14 @@ try {
     writeFileSync(analyticsConfig, JSON.stringify({ ...settings, stateDirectory: visualState, profiles: { ui, visual },
       cloud: { origin, project: project.id, runnerId: runner.id } }));
   }
+  let uiAssembly;
+  if (qaV2 === "ui") {
+    execFileSync("dotnet", ["build", "examples/Gua.UiTests", "-c", "Release"], { cwd: qa, stdio: "inherit" });
+    uiAssembly = join(qa, "examples/Gua.UiTests/bin/Release/net10.0/Gua.UiTests.dll");
+  }
   const fixture = join(dir, "registration.json");
   writeFileSync(fixture, JSON.stringify({ Origin: origin, Project: project.id, Runner: runner.id, Registration: runner.credential,
-    Job: job.jobId, AnalyticsConfig: analyticsConfig, VerifyLog: process.argv.slice(4).includes("--logs"), VisualState: visualState, VideoPath: join(cloud, "cloud/fixtures/one-frame.mp4"), CertificateSha256: new X509Certificate(readFileSync(cert)).fingerprint256.replaceAll(":", ""), CommitSha: commitSha }),
+    Job: job.jobId, QaV2: qaV2, UiAssembly: uiAssembly, AnalyticsConfig: analyticsConfig, VerifyLog: process.argv.slice(4).includes("--logs"), VisualState: visualState, VideoPath: join(cloud, "cloud/fixtures/one-frame.mp4"), CertificateSha256: new X509Certificate(readFileSync(cert)).fingerprint256.replaceAll(":", ""), CommitSha: commitSha }),
     { mode: 0o600 });
   const child = spawn("dotnet", ["test", "tests/Gua.Cloud.Client.Tests", "-c", "Release", "--filter", "FullyQualifiedName~LocalWorkerIntegrationTests"],
     { cwd: qa, env: { ...process.env, GUA_QA_WORKER_FIXTURE: fixture }, windowsHide: true, stdio: "inherit" });
@@ -183,9 +199,30 @@ try {
   const attempts = await db.prepare("SELECT outcome,run_id FROM job_attempts WHERE job_id=?").bind(job.jobId).all();
   assert.equal(attempts.results.length, 1);
   assert.equal(attempts.results[0].outcome, "CliExit0");
-  const runs = await db.prepare("SELECT run_id FROM external_runs WHERE project=? AND runner_id=?").bind(project.id,runner.id).all();
-  assert.equal(runs.results.length, analytics ? 3 : 1);
+  const runs = await db.prepare("SELECT run_id,metadata FROM external_runs WHERE project=? AND runner_id=?").bind(project.id,runner.id).all();
+  assert.equal(runs.results.length, qaV2 ? 2 : analytics ? 3 : 1);
   assert.equal(runs.results.filter(row => row.run_id === attempts.results[0].run_id).length, 1);
+  if (qaV2) {
+    for (const row of runs.results) {
+      const run = JSON.parse(row.metadata);
+      assert.equal(run.schemaVersion, 2);
+      assert.equal(run.testType, qaV2);
+      assert.equal(run.environment.profileId, "phase1");
+      assert.equal(run.commitSha, commitSha);
+      const posts = submissions.get(row.run_id);
+      assert.equal(posts.length, 2);
+      assert.deepEqual(posts[0], posts[1]);
+      if (qaV2 === "visual" && !run.assignment) {
+        assert.deepEqual(run.artifacts, [readFileSync(join(dir, "approved-id.txt"), "utf8")]);
+      } else assert.deepEqual(run.artifacts, []);
+      if (qaV2 === "ui") {
+        assert.equal(run.uiCases.passed, 1);
+        assert.equal(run.uiCases.items[0].name, "Gua.UiTests.MenuTests.PlayButtonOpensLoadingScreen");
+      }
+      if (row.run_id === attempts.results[0].run_id) assert.equal(run.assignment.jobId, job.jobId);
+      else assert.equal(run.assignment, undefined);
+    }
+  }
   console.log("Verified one completed attempt linked to one submitted run.");
 } finally {
   if (server?.listening) await new Promise(done => server.close(done));
