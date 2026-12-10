@@ -17,12 +17,12 @@ internal sealed class ProfileTest(Settings settings, string profileId, Profile p
         string directory = report.DirectoryPath;
         var startedAt = DateTimeOffset.UtcNow;
         var session = context.Session as ILaunchedProcessSession;
-        ArtifactReference? baselineImage = null;
+        List<ArtifactReference> baselines = [];
         int exit;
         if (profile.Test.Type == "process")
             exit = await session!.WaitForExitAsync(token);
         else
-            (exit, baselineImage) = await RunAdapterAsync(attempt, context, session?.ProcessId, directory, token);
+            exit = await RunAdapterAsync(attempt, context, session?.ProcessId, directory, baselines, token);
         if (exit is < 0 or > 99) exit = 1;
         IReadOnlyList<ArtifactReference> artifacts;
         UiCaseSummary? uiCases = null;
@@ -38,7 +38,10 @@ internal sealed class ProfileTest(Settings settings, string profileId, Profile p
             }
         }
         if (exit == 0 && uiCases?.Failed > 0) exit = 1;
-        if (baselineImage != null) artifacts = [.. artifacts, baselineImage];
+        var checkpoints = profile.Test.Scenario is {} scenario
+            ? VisualScenarioReport.Read(report, scenario, artifacts, baselines) : null;
+        if (exit == 0 && checkpoints?.Any(c => c.Status != "passed") == true) exit = 1;
+        artifacts = [.. artifacts, .. baselines];
         var result = new { schemaVersion = 1, runId = attempt.RunId, profileId, testType = profile.Test.Type,
             commitSha = context.Product.CommitSha, sha256 = context.Product.Sha256, exitCode = exit };
         var finishedAt = DateTimeOffset.UtcNow;
@@ -46,7 +49,7 @@ internal sealed class ProfileTest(Settings settings, string profileId, Profile p
             profile.Ios != null ? "iOS" : System.Runtime.InteropServices.RuntimeInformation.OSDescription, context.Product.Sha256);
         var envelope = new ReportEnvelope(attempt.RunId, profile.Test.Type, environment, context.Product.CommitSha,
             startedAt, finishedAt, exit == 0 ? "passed" : "failed", exit, artifacts,
-            cloudAssignment ? attempt.Assignment.JobId : null, cloudAssignment ? attempt.Assignment.AttemptId : null, uiCases);
+            cloudAssignment ? attempt.Assignment.JobId : null, cloudAssignment ? attempt.Assignment.AttemptId : null, uiCases, checkpoints);
         await report.SaveAsync(envelope, token);
         string stage = Path.Combine(directory, Path.GetRandomFileName());
         try
@@ -56,6 +59,9 @@ internal sealed class ProfileTest(Settings settings, string profileId, Profile p
             File.Move(stage, Path.Combine(directory, "result.json"));
         }
         finally { File.Delete(stage); }
+        if (checkpoints != null)
+            foreach (var point in checkpoints)
+                Console.WriteLine($"{point.Id}: {point.Status} ({point.Reason})");
         Console.WriteLine(Path.Combine(directory, "result.json"));
         if (profile.Output == "local")
         {
@@ -84,8 +90,8 @@ internal sealed class ProfileTest(Settings settings, string profileId, Profile p
         return submitted;
     }
 
-    private async Task<(int Exit, ArtifactReference? Baseline)> RunAdapterAsync(JobAttempt attempt, Gua.Execution.ExecutionContext context, int? pid,
-        string directory, CancellationToken token)
+    private async Task<int> RunAdapterAsync(JobAttempt attempt, Gua.Execution.ExecutionContext context, int? pid,
+        string directory, List<ArtifactReference> baselines, CancellationToken token)
     {
         var start = profile.Test.Assembly is {} assembly
             ? UiTestAssembly.StartInfo(assembly, directory)
@@ -105,6 +111,24 @@ internal sealed class ProfileTest(Settings settings, string profileId, Profile p
         var baselineImage = profile.Test.Baseline is {} baseline
             ? new LocalBaselines(settings.StateDirectory, baseline).Prepare(start, directory, attempt.RunId)
             : null;
+        if (baselineImage != null) baselines.Add(baselineImage);
+        start.Environment.Remove("GUA_QA_VISUAL_PLAN");
+        if (profile.Test.Scenario is {} scenario)
+        {
+            var plan = new List<object>();
+            foreach (var point in scenario.Checkpoints)
+            {
+                var image = new LocalBaselines(settings.StateDirectory, scenario.Baseline(point)).Prepare(start, directory, attempt.RunId);
+                if (image != null) baselines.Add(image);
+                plan.Add(new { point.Id, name = start.Environment["GUA_QA_BASELINE_NAME"],
+                    variant = start.Environment["GUA_QA_BASELINE_VARIANT"], sha256 = image?.Sha256 });
+            }
+            start.Environment.Remove("GUA_QA_BASELINE_NAME");
+            start.Environment.Remove("GUA_QA_BASELINE_VARIANT");
+            var path = Path.Combine(directory, "visual-plan.json");
+            await File.WriteAllBytesAsync(path, JsonSerializer.SerializeToUtf8Bytes(plan, Settings.Json), token);
+            start.Environment["GUA_QA_VISUAL_PLAN"] = path;
+        }
         token.ThrowIfCancellationRequested();
         using var process = Process.Start(start) ?? throw new IOException("Adapter failed to start.");
         try { await process.WaitForExitAsync(token); }
@@ -115,7 +139,7 @@ internal sealed class ProfileTest(Settings settings, string profileId, Profile p
             await process.WaitForExitAsync();
             throw;
         }
-        return (profile.Test.Baseline != null && baselineImage == null && process.ExitCode == 0 ? 1 : process.ExitCode, baselineImage);
+        return profile.Test.Baseline != null && baselineImage == null && process.ExitCode == 0 ? 1 : process.ExitCode;
     }
 
     private JsonElement AnalyticsRun(JobAttempt attempt, ReportEnvelope envelope)
@@ -134,7 +158,7 @@ internal sealed class ProfileTest(Settings settings, string profileId, Profile p
         return JsonSerializer.SerializeToElement(new SharedRun(
             1, runId, attempt.Assignment.Trigger ?? "manual",
             environment.BuildSha256.ToLowerInvariant(), envelope.CommitSha?.ToLowerInvariant(), scenario,
-            "1", Digest(profile.Test), Digest(new { environment.DeviceId, environment.Platform, variant = profile.Test.Baseline?.Environment }),
+            "1", Digest(profile.Test), Digest(new { environment.DeviceId, environment.Platform, variant = profile.Test.Baseline?.Environment ?? profile.Test.Scenario?.Environment }),
             new Device("device-" + environment.DeviceId.ToString("N"), os),
             new Outcome(runId, status, reason, "Condition", true), new CliExit(runId, status, reason, exit, true),
             "ready", null, envelope.TestType, envelope.UiCases), Settings.Json);

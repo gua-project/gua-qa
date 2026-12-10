@@ -28,3 +28,27 @@ color = Color(0.12, 0.23, 0.38, 1)
 offset_left = 32.0
 offset_top = 24.0
 text = "Settings"
+
+[node name="Play" type="Button" parent="Settings"]
+offset_left = 32.0
+offset_top = 100.0
+offset_right = 192.0
+offset_bottom = 140.0
+text = "Start game"
+metadata/gua_id = "start-game"
+metadata/gua_agent_allowed_actions = ["click"]
+
+[node name="Pause" type="Button" parent="."]
+visible = false
+offset_left = 20.0
+offset_top = 20.0
+text = "Pause game"
+metadata/gua_id = "pause-game"
+metadata/gua_agent_allowed_actions = ["click"]
+
+[node name="PauseMenu" type="Label" parent="."]
+visible = false
+offset_left = 240.0
+offset_top = 150.0
+text = "Game paused"
+metadata/gua_id = "pause-ready"

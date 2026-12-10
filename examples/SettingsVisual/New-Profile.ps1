@@ -30,7 +30,7 @@ $profile = @{
         gameArguments = @('--path', $game, '--', "$Port")
         test = @{ type = 'visual'; executable = (Get-Command dotnet -CommandType Application | Select-Object -First 1).Source
             arguments = @($adapter.FullName, "$Port")
-            baseline = @{ name = 'settings-open'; environment = "$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)-$([Environment]::OSVersion.Platform)-gl"; width = 640; height = 360 } }
+            scenario = @{ checkpoints = @(@{ id = 'title' }, @{ id = 'settings-open' }, @{ id = 'pause-menu' }); environment = "$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)-$([Environment]::OSVersion.Platform)-gl"; width = 640; height = 360 } }
         output = 'local'
     } }
 }

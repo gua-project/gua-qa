@@ -23,17 +23,19 @@ with tempfile.TemporaryDirectory(prefix="settings-visual-") as temp:
     profile = ["--config", config, "--profile", "desktop"]
     runs = folder / "state/runs"
 
-    def run(reason, exit_code):
+    def run(reasons, exit_code):
         before = set(runs.glob("*"))
         assert subprocess.run([*cli, "run", *profile]).returncode == exit_code
         directory, = set(runs.iterdir()) - before
         envelope = json.loads((directory / "envelope.json").read_bytes())
         assert envelope["status"] == ("failed" if exit_code else "passed")
-        assert any(a["kind"] == "approved-baseline" for a in envelope["artifacts"]) == (reason != "baseline_missing")
-        images = {Path(a["path"]).name: directory / a["path"] for a in envelope["artifacts"]}
-        comparison = json.loads(images["comparison.json"].read_bytes())
-        assert comparison["reason"] == reason
-        assert (comparison["width"], comparison["height"]) == (640, 360)
+        points = envelope["visualCheckpoints"]
+        assert [p["id"] for p in points] == ["title", "settings-open", "pause-menu"]
+        assert [p["reason"] for p in points] == reasons, points
+        if "pixel_difference" in reasons:
+            middle = points[1]
+            assert middle["differentPixels"] > 0 and middle["baselineSha256"]
+            assert {"actual.png", "expected.png", "diff.png"} <= {Path(a["path"]).name for a in middle["artifacts"]}
         for artifact in (a for a in envelope["artifacts"] if a["kind"] == "image"):
             png = (directory / artifact["path"]).read_bytes()
             assert hashlib.sha256(png).hexdigest() == artifact["sha256"]
@@ -42,16 +44,21 @@ with tempfile.TemporaryDirectory(prefix="settings-visual-") as temp:
                 assert png[pos+4:pos+8] in (b"IHDR", b"IDAT", b"IEND")
                 pos += 12 + int.from_bytes(png[pos:pos+4], "big")
             assert pos == len(png)
-        if reason == "pixel_difference":
-            assert comparison["differentPixels"] > 0 and images["diff.png"].is_file()
-            assert images["expected.png"].is_file()
-        return images["actual.png"]
+        return envelope
 
-    actual = run("baseline_missing", 1)
-    subprocess.run([*cli, "baseline", "approve", *profile, "--png", actual,
-                    "--reviewed-sha256", hashlib.sha256(actual.read_bytes()).hexdigest()], check=True)
-    run("matched", 0)
+    first = run(["baseline_missing"] * 3, 1)
+    title_image = next(a for a in first["visualCheckpoints"][0]["artifacts"] if a["path"].endswith("/actual.png"))
+    assert subprocess.run([*cli, "baseline", "approve", *profile, "--run", first["runId"],
+                           "--checkpoint", "settings-open", "--reviewed-sha256", title_image["sha256"]]).returncode == 3
+    for pt in first["visualCheckpoints"]:
+        actual, = [a for a in pt["artifacts"] if a["path"].endswith("/actual.png")]
+        subprocess.run([*cli, "baseline", "approve", *profile, "--run", first["runId"], "--checkpoint", pt["id"],
+                        "--reviewed-sha256", actual["sha256"]], check=True)
+    run(["matched"] * 3, 0)
     settings = json.loads(config.read_text(encoding="utf-8-sig"))
     settings["profiles"]["desktop"]["gameArguments"].append("--changed")
     config.write_text(json.dumps(settings), encoding="utf-8")
-    run("pixel_difference", 1)
+    run(["matched", "pixel_difference", "matched"], 1)
+    settings["profiles"]["desktop"]["gameArguments"].append("--blocked")
+    config.write_text(json.dumps(settings), encoding="utf-8")
+    run(["matched", "unreachable", "not_run"], 1)

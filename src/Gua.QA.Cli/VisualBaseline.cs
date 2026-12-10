@@ -44,8 +44,14 @@ internal sealed class LocalBaselines(string stateDirectory, VisualBaseline basel
 
     internal string Approve(string png, string reviewedDigest)
     {
+        using var file = File.OpenRead(png);
+        return Approve(file, reviewedDigest);
+    }
+
+    internal string Approve(Stream file, string reviewedDigest)
+    {
         Settings.Hash(reviewedDigest, 64);
-        byte[] bytes = ReadVerified(png, reviewedDigest);
+        byte[] bytes = ReadVerified(file, reviewedDigest);
         var directory = Directory.CreateDirectory(CacheDirectory()).FullName;
         string digest = reviewedDigest.ToLowerInvariant();
         // Publish the content before the pointer so concurrent runs see a complete version.
@@ -64,6 +70,11 @@ internal sealed class LocalBaselines(string stateDirectory, VisualBaseline basel
     private byte[] ReadVerified(string path, string digest)
     {
         using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+        return ReadVerified(file, digest);
+    }
+
+    private byte[] ReadVerified(Stream file, string digest)
+    {
         if (file.Length is < 45 or > 67108864) throw new InvalidDataException("Invalid baseline PNG size.");
         byte[] bytes = new byte[(int)file.Length];
         file.ReadExactly(bytes);

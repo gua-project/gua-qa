@@ -59,6 +59,17 @@ exit 7
     if ($envelope.runId -ne $uiRun.runId -or $envelope.status -ne 'failed' -or $envelope.exitCode -ne 7 -or
         $envelope.artifacts[0].path -ne 'details.txt' -or $envelope.environment.deviceId -ne $profile.deviceId -or
         $transfer.status -ne 'LocalOnly') { throw 'Local UI report does not match the adapter result' }
+    $uiTest = $profile.test
+    $profile.test = @{ type = 'visual'; executable = (Get-Process -Id $PID).Path; arguments = @('-NoProfile','-Command','exit 0')
+        scenario = @{ environment = 'test'; width = 640; height = 360; checkpoints = @(@{id='title'}, @{id='settings'}) } }
+    Save
+    if (!(Test-Json -Json (Get-Content -Raw $file) -Schema $schema)) { throw 'Invalid visual scenario schema' }
+    Check 0 $validate
+    Check 1 $run  # A zero adapter exit with omitted checkpoints must still fail the Run.
+    $profile.test.scenario.checkpoints[1].id = 'TITLE'
+    Save
+    Check 2 $validate
+    $profile.test = $uiTest
     $profile.timeoutSeconds = 1
     'Start-Sleep -Seconds 30' | Set-Content -LiteralPath $script
     Save

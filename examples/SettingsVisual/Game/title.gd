@@ -9,6 +9,8 @@ func _ready() -> void:
 	$Open.set_meta("gua_agent_allowed_actions", ["click"])
 	$Settings/Heading.set_meta("gua_id", "settings-ready")
 	$Open.pressed.connect(_open_settings)
+	$Settings/Play.pressed.connect(_start_game)
+	$Pause.pressed.connect(_pause_game)
 	if "--changed" in args:
 		$Settings.color = Color.DARK_GREEN
 	ui.attach(self)
@@ -26,7 +28,18 @@ func _open_settings() -> void:
 	tween.tween_property($Settings, "modulate:a", 1.0, 0.2)
 	await tween.finished
 	screen = "settings"
-	$Settings/Heading.show()
+	if "--blocked" not in OS.get_cmdline_user_args():
+		$Settings/Heading.show()
+
+func _start_game() -> void:
+	screen = "playing"
+	$Settings.hide()
+	$Pause.show()
+
+func _pause_game() -> void:
+	screen = "paused"
+	$Pause.hide()
+	$PauseMenu.show()
 
 func _process(_delta: float) -> void:
 	ui.update(screen)
