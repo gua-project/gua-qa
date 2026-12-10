@@ -4,7 +4,7 @@ using System.Text.Json;
 using Gua.Core;
 using Gua.Testing.Visual;
 
-// A game adapter can use its connected IGuaContext directly. This example accepts a captured PNG.
+// Isolated fixture for exercising baseline approval, version selection and reviewed transfers.
 if (args.Length != 1) return 2;
 static string Required(string name) => Environment.GetEnvironmentVariable(name) ??
     throw new InvalidOperationException("Missing " + name);

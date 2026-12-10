@@ -150,7 +150,47 @@ gua-qa baseline approve --config ./gua-qa.json --profile desktop --png $png --re
 
 アダプターでは `GUA_QA_BASELINE_DIRECTORY` を `ScreenshotOptions.BaselineDirectory`、`GUA_QA_BASELINE_VARIANT` を `BaselineVariant`、`GUA_QA_BASELINE_NAME` を比較名として `GuaVisualAssertions.ExpectScreenshotAsync` に渡します。通常の比較では `UpdateBaselines` は既定値の false を使います。
 
-[Visual アダプターのサンプル](../examples/Gua.VisualAdapter/Program.cs) は、引数で指定した撮影済み PNG を Gua.Testing.Visual で比較し、実画像・差分画像・判定理由を Run の成果物に登録します。リポジトリ直下で `dotnet build Gua.QA.slnx -c Release`、続いて `python scripts/test-visual-baseline.py` を実行すると、一時ディレクトリで初回の欠損から承認、再比較、過去版の指定までを試せます。
+### 1回のゲーム起動で複数の画面を比較する
+
+[SettingsVisual](../examples/SettingsVisual/Program.cs) は、同じゲームプロセスと接続を使ってタイトル、設定、ポーズを順に比較します。各場面の操作と待機条件はアダプターに書きます。設定画面ではフェードが完了して見出しが表示されるのを待ち、各場面に到達した時点より新しいフレームを撮影します。
+
+プロファイルの `test.scenario` で共通の環境、解像度、順序付きのチェックポイントを宣言します。各 ID は同じシナリオ内で一意です。個別に承認版を固定する場合は該当項目に `sha256` を追加します。単画面アダプターの `test.baseline` は従来どおり使用できます。同一プロファイルでの併用はできません。
+
+```json
+{
+  "environment": "windows-gl",
+  "width": 640,
+  "height": 360,
+  "checkpoints": [{"id":"title"}, {"id":"settings-open"}, {"id":"pause-menu"}]
+}
+```
+
+.NET 10 SDK、PowerShell 7、デスクトップ描画が可能な Godot 4.7 と [Gua 1.4.2 の Godot アドオン](https://github.com/gua-project/gua/releases/tag/gua-v1.4.2) を用意してください。`gua-godot-addon-v1.4.2.zip` を展開し、次の例のパスを手元のものに置き換えます。Windows では Godot 本体の exe を指定します（`_console.exe` は別プロセスを起動するため使えません）。
+
+```powershell
+dotnet build Gua.QA.slnx -c Release
+$config = ./examples/SettingsVisual/New-Profile.ps1 -Directory ./settings-demo -Godot C:/Godot/Godot_v4.7-stable_win64.exe -GuaAddon C:/Gua/addons/gua
+gua-qa run --config $config --profile desktop
+```
+
+初回の終了コードは 1 です。表示された `result.json` と同じディレクトリの `envelope.json` に、3件の `visualCheckpoints` が順番に残ります。それぞれの理由が `baseline_missing` であることを確認し、次の手順で画像を1件ずつ承認します。
+
+```powershell
+$run = Get-Content -Raw '<この Run の envelope.json のパス>' | ConvertFrom-Json
+$run.visualCheckpoints | Select-Object id,status,reason,differentPixels
+# 各チェックポイントの artifacts にある actual.png を開いて内容を確認する。
+# 対象の ID と確認した画像の SHA-256 を指定し、3件分繰り返す。
+gua-qa baseline approve --config $config --profile desktop --run $run.runId --checkpoint settings-open --reviewed-sha256 <sha256>
+gua-qa run --config $config --profile desktop
+```
+
+3件とも承認すると同じ環境での再実行は成功します。設定ファイルの `gameArguments` の末尾に `"--changed"` を追加して再実行すると、設定画面だけに画素差分が生じます。内訳は `matched / pixel_difference / matched` で、Run 全体は失敗します。各項目から実画像・差分画像などの成果物、使用した基準画像の SHA-256 を確認できます。状態に到達できなかった場合はその項目が `unreachable`、以降は `not_run` です。撮影中のエラーは `capture_failed` として区別します。
+
+**アダプター契約**　CLI は `GUA_QA_VISUAL_PLAN` に JSON ファイルの絶対パスを渡します。配列の各要素は `id`、比較名 `name`、`variant`、準備できた基準画像の `sha256`（欠損時は null）を持ちます。比較には共通の `GUA_QA_BASELINE_DIRECTORY` を使います。各チェックポイントの比較 JSON と画像を `visual/check-<id>/` 以下に保存し、通常の `artifacts.json` に宣言します。比較 JSON の kind は `comparison`、画像は `image` です。到達・撮影失敗の詳細は同ディレクトリ直下の `unreachable.txt` または `capture_failed.txt` として登録します。欠損・画素差分・寸法不一致の後は比較を続け、到達・撮影失敗の後は打ち切ります。
+
+Cloud 出力では従来の Run 全体の合否を送ります。画像は内容を確認してから `artifacts send` で明示的に送ります。画面別内訳と画像用途の Cloud 表示は [Cloud #61](https://github.com/gua-project/gua-cloud/issues/61) で対応します。チェックポイント用の承認記録を取り込む場合は従来の `baseline import` コマンドの末尾に `--checkpoint <id>` を追加してください。
+
+実機検証は `python scripts/test-settings-visual.py --godot <Godot本体> --addon <addons/gua>` で実行できます。ポート 18765 が使用中なら `--port`、プロファイル生成時は `-Port` で変更できます。
 
 ### Cloud でレビューした基準画像を取り込む
 

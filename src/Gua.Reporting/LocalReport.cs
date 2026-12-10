@@ -7,9 +7,11 @@ namespace Gua.Reporting;
 
 public sealed record ArtifactReference(string RunId, string Kind, string Path, long Bytes, string Sha256);
 public sealed record ReportEnvironment(string ProfileId, Guid DeviceId, string Platform, string BuildSha256);
+public sealed record VisualCheckpoint(string Id, string Environment, int Width, int Height, string Status, string Reason,
+    long? DifferentPixels, string? BaselineSha256, IReadOnlyList<ArtifactReference> Artifacts);
 public sealed record ReportEnvelope(string RunId, string TestType, ReportEnvironment Environment, string? CommitSha,
     DateTimeOffset StartedAt, DateTimeOffset FinishedAt, string Status, int ExitCode,
-    IReadOnlyList<ArtifactReference> Artifacts, string? JobId = null, string? AttemptId = null, UiCaseSummary? UiCases = null)
+    IReadOnlyList<ArtifactReference> Artifacts, string? JobId = null, string? AttemptId = null, UiCaseSummary? UiCases = null, IReadOnlyList<VisualCheckpoint>? VisualCheckpoints = null)
 {
     public int SchemaVersion => 1;
 }

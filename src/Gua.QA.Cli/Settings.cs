@@ -64,7 +64,14 @@ internal sealed record CloudSettings(string Project, string RunnerId, string Ori
     internal const string DefaultOrigin = "https://cloud.gua-project.dev/";
 }
 internal sealed record TestSpec(string Type, string? Executable = null, string[]? Arguments = null, string? Assembly = null,
-    VisualBaseline? Baseline = null);
+    VisualBaseline? Baseline = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] VisualScenario? Scenario = null);
+
+internal sealed record CheckpointSpec(string Id, string? Sha256 = null);
+internal sealed record VisualScenario(string Environment, int Width, int Height, CheckpointSpec[] Checkpoints)
+{
+    public VisualBaseline Baseline(CheckpointSpec point) => new(point.Id, Environment, Width, Height, point.Sha256);
+}
 internal sealed record IosTarget(string Name, string BundleId, string Mode = "launch");
 internal sealed record Profile(Source Source, TestSpec Test, Guid? DeviceId = null, string Output = "local", int TimeoutSeconds = 300,
     string[]? GameArguments = null, bool AllowGitHubSource = false, IosTarget? Ios = null)
@@ -83,6 +90,17 @@ internal sealed record Profile(Source Source, TestSpec Test, Guid? DeviceId = nu
         {
             if (Test.Type != "visual") throw new InvalidDataException("A visual baseline requires a visual adapter.");
             baseline.Validate();
+        }
+        if (Test.Scenario is {} scenario)
+        {
+            if (Test.Type != "visual" || Test.Baseline != null || scenario.Checkpoints.Length == 0)
+                throw new InvalidDataException("A visual scenario requires checkpoints and cannot specify a single baseline.");
+            var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var point in scenario.Checkpoints)
+            {
+                if (point == null || !ids.Add(point.Id)) throw new InvalidDataException("Invalid or duplicate checkpoint.");
+                scenario.Baseline(point).Validate();
+            }
         }
         if (Test.Assembly != null)
         {

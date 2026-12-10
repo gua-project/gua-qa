@@ -1,0 +1,48 @@
+extends Control
+
+var ui := preload("res://addons/gua/gua_auto_adapter.gd").new()
+var screen := "title"
+
+func _ready() -> void:
+	var args := OS.get_cmdline_user_args()
+	$Open.set_meta("gua_id", "open-settings-%d" % OS.get_process_id())
+	$Open.set_meta("gua_agent_allowed_actions", ["click"])
+	$Settings/Heading.set_meta("gua_id", "settings-ready")
+	$Open.pressed.connect(_open_settings)
+	$Settings/Play.pressed.connect(_start_game)
+	$Pause.pressed.connect(_pause_game)
+	if "--changed" in args:
+		$Settings.color = Color.DARK_GREEN
+	ui.attach(self)
+	ui.update(screen)
+	if not ui.start_inspector_bridge(int(args[0])):
+		get_tree().quit(1)
+
+func _open_settings() -> void:
+	screen = "opening"
+	$Open.hide()
+	$Settings/Heading.hide()
+	$Settings.modulate.a = 0.0
+	$Settings.show()
+	var tween := create_tween()
+	tween.tween_property($Settings, "modulate:a", 1.0, 0.2)
+	await tween.finished
+	screen = "settings"
+	if "--blocked" not in OS.get_cmdline_user_args():
+		$Settings/Heading.show()
+
+func _start_game() -> void:
+	screen = "playing"
+	$Settings.hide()
+	$Pause.show()
+
+func _pause_game() -> void:
+	screen = "paused"
+	$Pause.hide()
+	$PauseMenu.show()
+
+func _process(_delta: float) -> void:
+	ui.update(screen)
+
+func _exit_tree() -> void:
+	ui.dispose()

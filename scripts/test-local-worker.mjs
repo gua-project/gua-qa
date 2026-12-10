@@ -89,7 +89,7 @@ try {
     const seedDir = join(visualState, "runs", seed);
     const actual = JSON.parse(readFileSync(join(seedDir, "envelope.json"), "utf8")).artifacts.find(a => a.path.endsWith("/actual.png"));
     const visual = { ...ui, test: { type: "visual", executable: join(settings.productRoot, ui.source.entryPoint),
-      arguments: [join(qa, "examples/Gua.VisualAdapter/bin/Release/net10.0/Gua.VisualAdapter.dll"), join(seedDir, actual.path)],
+      arguments: [join(qa, "tests/fixtures/BaselineAdapter/bin/Release/net10.0/BaselineAdapter.dll"), join(seedDir, actual.path)],
       baseline: { name: "menu", environment: "test-renderer", width: 1, height: 1 } } };
     writeFileSync(analyticsConfig, JSON.stringify({ ...settings, stateDirectory: visualState, profiles: { ui, visual },
       cloud: { origin, project: project.id, runnerId: runner.id } }));
@@ -162,7 +162,7 @@ try {
     const settings = JSON.parse(readFileSync(config, "utf8").replace(/^\uFEFF/, ""));
     settings.cloud = { origin, project: project.id, runnerId: runner.id };
     settings.profiles.desktop.test = { type: "visual", executable: join(settings.productRoot, settings.profiles.desktop.source.entryPoint),
-      arguments: [join(qa, "examples/Gua.VisualAdapter/bin/Release/net10.0/Gua.VisualAdapter.dll"), png], baseline: key };
+      arguments: [join(qa, "tests/fixtures/BaselineAdapter/bin/Release/net10.0/BaselineAdapter.dll"), png], baseline: key };
     writeFileSync(config, JSON.stringify(settings));
     const cli = join(qa, "src/Gua.QA.Cli/bin/Release/net10.0/Gua.QA.Cli.dll");
     for (const args of [["baseline", "import", "--config", config, "--profile", "desktop", "--png", png, "--approval", receipt],

@@ -12,7 +12,7 @@ import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "src/Gua.QA.Cli/bin/Release/net10.0/Gua.QA.Cli.dll"
-ADAPTER = ROOT / "examples/Gua.VisualAdapter/bin/Release/net10.0/Gua.VisualAdapter.dll"
+ADAPTER = ROOT / "tests/fixtures/BaselineAdapter/bin/Release/net10.0/BaselineAdapter.dll"
 
 
 def png(gray):
