@@ -59,6 +59,24 @@ with tempfile.TemporaryDirectory(prefix="settings-visual-") as temp:
     settings["profiles"]["desktop"]["gameArguments"].append("--changed")
     config.write_text(json.dumps(settings), encoding="utf-8")
     run(["matched", "pixel_difference", "matched"], 1)
+    # The original images were approved without a branch. Neither target may inherit them.
+    scenario = settings["profiles"]["desktop"]["test"]["scenario"]
+    for branch in ("main", "release/1.x"):
+        scenario["baselineBranch"] = branch
+        config.write_text(json.dumps(settings), encoding="utf-8")
+        missing = run(["baseline_missing"] * 3, 1)
+        for point in missing["visualCheckpoints"]:
+            assert point["baselineBranch"] == branch and point["baselineFailure"] == "unapproved"
+            actual, = [a for a in point["artifacts"] if a["path"].endswith("/actual.png")]
+            subprocess.run([*cli, "baseline", "approve", *profile, "--run", missing["runId"], "--checkpoint",
+                            point["id"], "--reviewed-sha256", actual["sha256"]], check=True)
+        run(["matched"] * 3, 0)
+        if branch == "main":
+            settings["profiles"]["desktop"]["gameArguments"].remove("--changed")
+    scenario["baselineBranch"] = "main"
+    config.write_text(json.dumps(settings), encoding="utf-8")
+    run(["matched", "pixel_difference", "matched"], 1)
+    scenario["baselineBranch"] = "release/1.x"
     settings["profiles"]["desktop"]["gameArguments"].append("--blocked")
     config.write_text(json.dumps(settings), encoding="utf-8")
     run(["matched", "unreachable", "not_run"], 1)

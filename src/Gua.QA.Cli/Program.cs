@@ -104,9 +104,15 @@ internal static class Program
                     var point = scenario?.Checkpoints.FirstOrDefault(c => c.Id == args[11]);
                     baseline = point == null ? null : scenario!.Baseline(point);
                 }
-                var cache = new LocalBaselines(config.StateDirectory, baseline ?? throw new InvalidDataException("Expected a configured baseline."));
-                string digest = args[1] == "import" ? cache.ReviewedDigest(args[9], config.Cloud?.Project) : args[9];
-                Console.WriteLine(cache.Approve(args[7], digest));
+                var cache = new LocalBaselines(config.StateDirectory, baseline ?? throw new InvalidDataException("Expected a configured baseline."), config.Cloud);
+                if (args[1] == "import")
+                {
+                    var approval = cache.ReviewedRecord(args[9], config.Cloud?.Project);
+                    using var input = File.OpenRead(args[7]);
+                    cache.StoreReviewed(approval, input, true);
+                    Console.WriteLine(approval.Sha256.ToLowerInvariant());
+                }
+                else Console.WriteLine(cache.Approve(args[7], args[9]));
                 return 0;
             }
             if (artifactCommand)
@@ -131,6 +137,9 @@ internal static class Program
             using var reporter = config.Cloud is {} cloud && (args[0] == "listen"
                 ? config.Profiles.Values.Any(p => p.Output == "cloud") : config.Profiles[runProfile!].Output == "cloud")
                 ? Connect(cloud, RunnerPermissions.SubmitRuns) : null;
+            using var reader = config.Cloud is {} source && (args[0] == "listen" ||
+                config.Profiles[runProfile!].Test.Scenario?.BaselineBranch != null || config.Profiles[runProfile!].Test.Baseline?.BaselineBranch != null)
+                ? Connect(source, RunnerPermissions.ReadBaselines) : null;
             LocalJobProfile Bind(string id)
             {
                 var profile = config.Profiles[id];
@@ -142,7 +151,7 @@ internal static class Program
                     new ExecutionHost(Path.Combine(config.StateDirectory, "devices"), config.ProductRoot),
                     profile.Source.Bind(config, http), device,
                     mode, TimeSpan.FromSeconds(profile.TimeoutSeconds),
-                    new ProfileTest(config, id, profile, reporter, args[0] == "listen").ExecuteAsync, profile.AllowGitHubSource);
+                    new ProfileTest(config, id, profile, reporter, args[0] == "listen", reader).ExecuteAsync, profile.AllowGitHubSource);
             }
             if (args[0] == "listen")
             {

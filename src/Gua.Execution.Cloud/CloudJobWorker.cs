@@ -10,8 +10,10 @@ using Gua.Cloud.Client;
 namespace Gua.Execution.Cloud;
 
 public sealed record AssignedSource(string Repository, string Ref, string CommitSha);
+public sealed record ResolvedBaseline(string Name, string Environment, int Width, int Height,
+    string Artifact, string Sha256, string SourceCommitSha);
 public sealed record JobAssignment(string JobId, string AttemptId, string ProfileId, string? Trigger = null,
-    AssignedSource? Source = null);
+    AssignedSource? Source = null, string? BaselineBranch = null, ResolvedBaseline[]? Baselines = null);
 public sealed record JobAttempt(JobAssignment Assignment, string RunId);
 public sealed record JobResult(int ExitCode, string? RegisteredRunId = null);
 
@@ -62,6 +64,12 @@ public sealed class CloudJobWorker
 
     private static bool ValidId(string? id) => id != null && Regex.IsMatch(id, @"\A[A-Za-z0-9_-]{1,128}\z");
 
+    public static bool ValidBranch(string value) => value.Length is > 0 and <= 255 && !value.Any(c => char.IsControl(c) || char.IsWhiteSpace(c));
+
+    private static bool SameAssignment(JobAssignment first, JobAssignment next) =>
+        (first with { Baselines = null }) == (next with { Baselines = null }) &&
+        (first.Baselines ?? []).SequenceEqual(next.Baselines ?? []);
+
     private static bool Transient(HttpRequestException e) =>
         e.StatusCode is null && e.HttpRequestError != HttpRequestError.ConfigurationLimitExceeded ||
         e.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.RequestTimeout || (int?)e.StatusCode >= 500;
@@ -103,7 +111,7 @@ public sealed class CloudJobWorker
         if (!ValidId(assignment.JobId) || !ValidId(assignment.AttemptId) || !ValidId(assignment.ProfileId))
             throw new InvalidDataException("Invalid assignment identifiers.");
 
-        var (job, attempt, profile, _, _) = assignment;
+        var (job, attempt, profile, _, _, _, _) = assignment;
         try
         {
             // Cloud owns the 30 s lease. Start our shorter deadline before the request.
@@ -113,16 +121,30 @@ public sealed class CloudJobWorker
             var path = Path.Combine(state, Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(job))) + ".json");
             string outcome;
             string? registered = null;
-            if (File.Exists(path))
-            {
-                var receipt = JsonSerializer.Deserialize<Receipt>(await File.ReadAllBytesAsync(path, live.Token), Json)
+            async Task<Receipt?> ReadReceipt(string file) => !File.Exists(file) ? null :
+                JsonSerializer.Deserialize<Receipt>(await File.ReadAllBytesAsync(file, live.Token), Json)
                     ?? throw new InvalidDataException("Invalid job receipt.");
-                if (receipt.Assignment == assignment && receipt.Outcome != null)
+            var receipt = await ReadReceipt(path);
+            // The first completed visual attempt anchors all subsequent comparisons for this job.
+            // Each authorized retry still executes at most once, even after a Runner restart.
+            if (receipt?.Outcome?.StartsWith("CliExit", StringComparison.Ordinal) == true &&
+                receipt.Assignment.BaselineBranch != null && receipt.Assignment.AttemptId != attempt &&
+                SameAssignment(receipt.Assignment with { AttemptId = attempt }, assignment))
+            {
+                path += "." + Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(attempt)));
+                receipt = await ReadReceipt(path);
+            }
+            if (receipt != null)
+            {
+                bool same = SameAssignment(receipt.Assignment, assignment);
+                if (same && receipt.Outcome != null)
                     (outcome, registered) = (receipt.Outcome, receipt.RegisteredRunId);
-                else outcome = receipt.Assignment.AttemptId == attempt && receipt.Assignment != assignment
+                else outcome = receipt.Assignment.AttemptId == attempt && !same
                     ? "ProfileRejected" : "AlreadyClaimed";
             }
-            else if (!profiles.TryGetValue(profile, out var local) || local.Prepare(assignment) is not { } execute)
+            else if ((assignment.Baselines != null && assignment.BaselineBranch == null) ||
+                (assignment.BaselineBranch != null && !ValidBranch(assignment.BaselineBranch)) ||
+                !profiles.TryGetValue(profile, out var local) || local.Prepare(assignment) is not { } execute)
             {
                 outcome = "ProfileRejected";
                 Save(path, new(assignment, Guid.NewGuid().ToString("N"), outcome, null), false);

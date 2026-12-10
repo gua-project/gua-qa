@@ -68,9 +68,9 @@ internal sealed record TestSpec(string Type, string? Executable = null, string[]
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] VisualScenario? Scenario = null);
 
 internal sealed record CheckpointSpec(string Id, string? Sha256 = null);
-internal sealed record VisualScenario(string Environment, int Width, int Height, CheckpointSpec[] Checkpoints)
+internal sealed record VisualScenario(string Environment, int Width, int Height, CheckpointSpec[] Checkpoints, string? BaselineBranch = null)
 {
-    public VisualBaseline Baseline(CheckpointSpec point) => new(point.Id, Environment, Width, Height, point.Sha256);
+    public VisualBaseline Baseline(CheckpointSpec point) => new(point.Id, Environment, Width, Height, point.Sha256, BaselineBranch);
 }
 internal sealed record IosTarget(string Name, string BundleId, string Mode = "launch");
 internal sealed record Profile(Source Source, TestSpec Test, Guid? DeviceId = null, string Output = "local", int TimeoutSeconds = 300,

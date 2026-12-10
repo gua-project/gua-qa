@@ -116,6 +116,27 @@ public sealed class CloudJobTests : IDisposable
         Assert.Equal(1, device.Disposals);
     }
 
+    [Fact]
+    public async Task VisualRetryRequiresOriginalPinsAndRunsOncePerAttempt()
+    {
+        using var client = Client();
+        var device = new Device();
+        var pin = new ResolvedBaseline("menu", "pc", 1, 1, Guid.NewGuid().ToString(), new string('a', 64), new string('b', 40));
+        var job = Manual with { BaselineBranch = "main", Baselines = [pin] };
+        var profile = Profile(device, (attempt, _) => Task.FromResult(new JobResult(1, attempt.RunId)));
+        server.Assignment = job;
+        await Worker(client, profile).PollAsync(default);
+        server.Assignment = job with { AttemptId = "retry", Baselines = [pin with { Sha256 = new string('c', 64) }] };
+        await Worker(client, profile).PollAsync(default);
+        Assert.Equal("AlreadyClaimed", Result());
+        server.Assignment = job with { AttemptId = "retry" };
+        await Worker(client, profile).PollAsync(default);
+        await Worker(client, profile).PollAsync(default);
+        Assert.Equal("CliExit1", Result());
+        Assert.Equal(server.Completions[^2].GetRawText(), server.Completions[^1].GetRawText());
+        Assert.Equal(2, device.Starts);
+    }
+
     private string? Result() => server.Completions[^1].GetProperty("outcome").GetString();
 
     [Theory]

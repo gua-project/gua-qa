@@ -9,7 +9,7 @@ using Gua.Execution.Cloud;
 
 namespace Gua.QA.Cli;
 
-internal sealed class ProfileTest(Settings settings, string profileId, Profile profile, RunnerCloudClient? reporter, bool cloudAssignment)
+internal sealed class ProfileTest(Settings settings, string profileId, Profile profile, RunnerCloudClient? reporter, bool cloudAssignment, RunnerCloudClient? baselineReader = null)
 {
     internal async Task<JobResult> ExecuteAsync(JobAttempt attempt, Gua.Execution.ExecutionContext context, CancellationToken token)
     {
@@ -18,11 +18,12 @@ internal sealed class ProfileTest(Settings settings, string profileId, Profile p
         var startedAt = DateTimeOffset.UtcNow;
         var session = context.Session as ILaunchedProcessSession;
         List<ArtifactReference> baselines = [];
+        Dictionary<string, BaselineSupply> supplies = [];
         int exit;
         if (profile.Test.Type == "process")
             exit = await session!.WaitForExitAsync(token);
         else
-            exit = await RunAdapterAsync(attempt, context, session?.ProcessId, directory, baselines, token);
+            exit = await RunAdapterAsync(attempt, context, session?.ProcessId, directory, baselines, supplies, token);
         if (exit is < 0 or > 99) exit = 1;
         IReadOnlyList<ArtifactReference> artifacts;
         UiCaseSummary? uiCases = null;
@@ -39,7 +40,10 @@ internal sealed class ProfileTest(Settings settings, string profileId, Profile p
         }
         if (exit == 0 && uiCases?.Failed > 0) exit = 1;
         var checkpoints = profile.Test.Scenario is {} scenario
-            ? VisualScenarioReport.Read(report, scenario, artifacts, baselines) : null;
+            ? VisualScenarioReport.Read(report, scenario, artifacts, baselines, supplies)
+            : profile.Test.Baseline is {} single && supplies[single.Name].Branch != null
+                ? VisualScenarioReport.Read(report, new(single.Environment, single.Width, single.Height, [new(single.Name)]),
+                    artifacts, baselines, supplies, single: true) : null;
         if (exit == 0 && checkpoints?.Any(c => c.Status != "passed") == true) exit = 1;
         artifacts = [.. artifacts, .. baselines];
         var result = new { schemaVersion = 1, runId = attempt.RunId, profileId, testType = profile.Test.Type,
@@ -73,7 +77,12 @@ internal sealed class ProfileTest(Settings settings, string profileId, Profile p
         JobResult submitted;
         try
         {
-            if (profile.Test.Type is "ui" or "visual" && !File.Exists(Path.Combine(directory, "cloud-run.json")))
+            if (checkpoints != null)
+            {
+                await reporter!.SubmitRunAsync(VisualRun(envelope), token);
+                submitted = new(exit, attempt.RunId);
+            }
+            else if (profile.Test.Type is "ui" or "visual" && !File.Exists(Path.Combine(directory, "cloud-run.json")))
             {
                 var run = AnalyticsRun(attempt, envelope);
                 await reporter!.SubmitRunAsync(run, token);
@@ -91,7 +100,7 @@ internal sealed class ProfileTest(Settings settings, string profileId, Profile p
     }
 
     private async Task<int> RunAdapterAsync(JobAttempt attempt, Gua.Execution.ExecutionContext context, int? pid,
-        string directory, List<ArtifactReference> baselines, CancellationToken token)
+        string directory, List<ArtifactReference> baselines, Dictionary<string, BaselineSupply> supplies, CancellationToken token)
     {
         var start = profile.Test.Assembly is {} assembly
             ? UiTestAssembly.StartInfo(assembly, directory)
@@ -108,8 +117,14 @@ internal sealed class ProfileTest(Settings settings, string profileId, Profile p
         start.Environment["GUA_QA_BUILD_SHA256"] = context.Product.Sha256;
         start.Environment["GUA_QA_COMMIT_SHA"] = context.Product.CommitSha ?? "";
         start.Environment["GUA_QA_TRIGGER"] = attempt.Assignment.Trigger ?? "manual";
+        async Task<ArtifactReference?> Prepare(VisualBaseline spec)
+        {
+            var supply = await BaselineSupply.ResolveAsync(settings, spec, attempt, baselineReader, start, directory, token);
+            supplies.Add(spec.Name, supply);
+            return supply.Image;
+        }
         var baselineImage = profile.Test.Baseline is {} baseline
-            ? new LocalBaselines(settings.StateDirectory, baseline).Prepare(start, directory, attempt.RunId)
+            ? await Prepare(baseline)
             : null;
         if (baselineImage != null) baselines.Add(baselineImage);
         start.Environment.Remove("GUA_QA_VISUAL_PLAN");
@@ -118,7 +133,7 @@ internal sealed class ProfileTest(Settings settings, string profileId, Profile p
             var plan = new List<object>();
             foreach (var point in scenario.Checkpoints)
             {
-                var image = new LocalBaselines(settings.StateDirectory, scenario.Baseline(point)).Prepare(start, directory, attempt.RunId);
+                var image = await Prepare(scenario.Baseline(point));
                 if (image != null) baselines.Add(image);
                 plan.Add(new { point.Id, name = start.Environment["GUA_QA_BASELINE_NAME"],
                     variant = start.Environment["GUA_QA_BASELINE_VARIANT"], sha256 = image?.Sha256 });
@@ -141,6 +156,29 @@ internal sealed class ProfileTest(Settings settings, string profileId, Profile p
         }
         return profile.Test.Baseline != null && baselineImage == null && process.ExitCode == 0 ? 1 : process.ExitCode;
     }
+
+    internal static JsonElement VisualRun(ReportEnvelope envelope)
+    {
+        var env = envelope.Environment;
+        string os = env.Platform == "iOS" ? "iOS" : OperatingSystem.IsWindows() ? "Windows" :
+            OperatingSystem.IsMacOS() ? "macOS" : OperatingSystem.IsLinux() ? "Linux" : "Other";
+        string Utc(DateTimeOffset time) => time.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", System.Globalization.CultureInfo.InvariantCulture);
+        var body = JsonSerializer.SerializeToNode(new { schemaVersion = 2, envelope.RunId, envelope.TestType,
+            environment = new { env.ProfileId, env.DeviceId, platform = os, buildSha256 = env.BuildSha256.ToLowerInvariant() },
+            commitSha = envelope.CommitSha?.ToLowerInvariant(), assignment = envelope.JobId == null ? null : new { envelope.JobId, envelope.AttemptId },
+            startedAt = Utc(envelope.StartedAt), finishedAt = Utc(envelope.FinishedAt), envelope.Status, envelope.ExitCode,
+            transferStatus = "Pending", artifacts = Array.Empty<string>(),
+            visualCheckpoints = envelope.VisualCheckpoints!.Select(p => new { p.Id, p.Status, p.Reason, p.DifferentPixels,
+                p.BaselineSha256, p.BaselineBranch, p.BaselineSourceCommitSha,
+                baselineFailure = p.BaselineBranch == null ? null : p.BaselineFailure }) }, VisualJson)!;
+        body["postProcessingComplete"] = null;
+        return JsonSerializer.SerializeToElement(body);
+    }
+
+    private static readonly JsonSerializerOptions VisualJson = new(Settings.Json)
+    {
+        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
+    };
 
     private JsonElement AnalyticsRun(JobAttempt attempt, ReportEnvelope envelope)
     {

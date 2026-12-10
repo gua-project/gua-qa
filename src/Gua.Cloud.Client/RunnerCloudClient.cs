@@ -11,7 +11,7 @@ using System.Text.RegularExpressions;
 namespace Gua.Cloud.Client;
 
 [Flags]
-public enum RunnerPermissions { None = 0, SubmitRuns = 1, WorkJobs = 2 }
+public enum RunnerPermissions { None = 0, SubmitRuns = 1, WorkJobs = 2, ReadBaselines = 4 }
 
 public sealed record RunnerIdentity(string Id, string Project, string Name);
 
@@ -75,6 +75,39 @@ public sealed partial class RunnerCloudClient : IDisposable
         using var reply = await PostAsync(RunnerPermissions.WorkJobs, "claim", advertisement, token,
             HttpStatusCode.NoContent, HttpStatusCode.OK);
         return reply.StatusCode == HttpStatusCode.NoContent ? null : await ParseAsync(reply, token);
+    }
+
+    public async Task<byte[]> ReadBaselineAsync(string name, string environment, int width, int height, string branch,
+        Guid? artifact, string? digest, bool image, CancellationToken token)
+    {
+        if (!permissions.HasFlag(RunnerPermissions.ReadBaselines)) throw new UnauthorizedAccessException("Baseline access disabled.");
+        if (!Regex.IsMatch(name, @"\A[A-Za-z0-9_-]{1,128}\z") || !Regex.IsMatch(environment, @"\A[A-Za-z0-9_-]{1,128}\z"))
+            throw new ArgumentException("Invalid baseline key.");
+        string path = $"baselines/{name}/{environment}/{width}/{height}?baselineBranch={Uri.EscapeDataString(branch)}";
+        if (artifact != null) path += $"&artifact={artifact:D}";
+        if (digest != null) path += "&sha256=" + Uri.EscapeDataString(digest);
+        if (image) path += "&format=png";
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(30));
+        HttpResponseMessage reply;
+        // A new grant revokes the previous token. Release the exchange lock once the
+        // server has authorized the GET so heartbeat can proceed during the download.
+        using (await LockAsync(timeout.Token))
+        {
+            var grant = await ExchangeAsync("baselines:read", timeout.Token);
+            using var request = new HttpRequestMessage(HttpMethod.Get, path);
+            request.Headers.Authorization = new("Bearer", grant.Access);
+            reply = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        }
+        using (reply)
+        {
+            reply.EnsureSuccessStatusCode();
+            int limit = image ? ArtifactContent.MaxBytes("image") : 16384;
+            try { await reply.Content.LoadIntoBufferAsync(limit, timeout.Token); }
+            catch (HttpRequestException e) when (e.HttpRequestError == HttpRequestError.ConfigurationLimitExceeded)
+            { throw new InvalidDataException("Oversized baseline response.", e); }
+            return await reply.Content.ReadAsByteArrayAsync(timeout.Token);
+        }
     }
 
     public Task HeartbeatAsync(string jobId, string attemptId, CancellationToken token = default) =>
@@ -144,7 +177,17 @@ public sealed partial class RunnerCloudClient : IDisposable
         using var request = new HttpRequestMessage(method, path);
         request.Headers.TryAddWithoutValidation("Authorization", "Bearer " + bearer);
         if (body != null) request.Content = body as HttpContent ?? JsonContent.Create(body);
-        var reply = await http.SendAsync(request, token);
+        // Claims can include up to 128 immutable checkpoint references.
+        bool claim = path == "claim";
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(http.Timeout);
+        var reply = await http.SendAsync(request, claim ? HttpCompletionOption.ResponseHeadersRead :
+            HttpCompletionOption.ResponseContentRead, timeout.Token);
+        if (claim)
+        {
+            try { await reply.Content.LoadIntoBufferAsync(128 * 1024, timeout.Token); }
+            catch { reply.Dispose(); throw; }
+        }
         if (accepted.Contains(reply.StatusCode)) return reply;
         var status = reply.StatusCode;
         reply.Dispose();

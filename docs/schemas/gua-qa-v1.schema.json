@@ -210,6 +210,7 @@
               "type": "object", "additionalProperties": false,
               "required": ["environment", "width", "height", "checkpoints"],
               "properties": {
+                "baselineBranch": { "type": "string", "minLength": 1, "maxLength": 255, "pattern": "^\\S+$" },
                 "environment": { "$ref": "#/$defs/baselineId" },
                 "width": { "type": "integer", "minimum": 1, "maximum": 2147483647 },
                 "height": { "type": "integer", "minimum": 1, "maximum": 2147483647 },
@@ -223,6 +224,7 @@
               "type": "object", "additionalProperties": false,
               "properties": {
                 "name": { "$ref": "#/$defs/baselineId" },
+                "baselineBranch": { "type": "string", "minLength": 1, "maxLength": 255, "pattern": "^\\S+$" },
                 "environment": { "$ref": "#/$defs/baselineId" },
                 "width": { "type": "integer", "minimum": 1, "maximum": 2147483647 },
                 "height": { "type": "integer", "minimum": 1, "maximum": 2147483647 },
