@@ -4,6 +4,6 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Gua.Testing.Visual" Version="1.4.2" />
+    <PackageReference Include="Gua.Testing.Visual" Version="1.5.0" />
   </ItemGroup>
 </Project>

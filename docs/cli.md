@@ -178,7 +178,7 @@ gua-qa baseline approve --config ./gua-qa.json --profile desktop --png $png --re
 }
 ```
 
-.NET 10 SDK、PowerShell 7、デスクトップ描画が可能な Godot 4.7 と [Gua 1.4.2 の Godot アドオン](https://github.com/gua-project/gua/releases/tag/gua-v1.4.2) を用意してください。`gua-godot-addon-v1.4.2.zip` を展開し、次の例のパスを手元のものに置き換えます。Windows では Godot 本体の exe を指定します（`_console.exe` は別プロセスを起動するため使えません）。
+.NET 10 SDK、PowerShell 7、デスクトップ描画が可能な Godot 4.7 と [Gua 1.5.0 の Godot アドオン](https://github.com/gua-project/gua/releases/tag/gua-v1.5.0) を用意してください。`gua-godot-addon-v1.5.0.zip` を展開し、次の例のパスを手元のものに置き換えます。Windows では Godot 本体の exe を指定します（`_console.exe` は別プロセスを起動するため使えません）。
 
 ```powershell
 dotnet build Gua.QA.slnx -c Release

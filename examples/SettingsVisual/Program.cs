@@ -107,7 +107,7 @@ async Task RecordArtifacts(string directory)
     File.Move(manifest + ".tmp", manifest, overwrite: true);
 }
 
-// Gua.Testing.Visual 1.4.2 signals a completed mismatch with an exception.
+// Gua.Testing.Visual signals a completed mismatch with an exception.
 // Continue only when the library actually wrote a comparison with a known failure reason.
 static bool ComparisonCompleted(string directory)
 {
