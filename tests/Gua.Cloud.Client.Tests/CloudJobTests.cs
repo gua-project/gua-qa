@@ -356,7 +356,7 @@ public sealed class CloudJobTests : IDisposable
         });
 
     [Theory]
-    [InlineData(null, true)]
+    [InlineData(null, false)]
     [InlineData(true, true)]
     [InlineData(false, false)]
     public Task AutomaticUiFailureReachesRunEndpoint(bool? configured, bool enabled) =>
