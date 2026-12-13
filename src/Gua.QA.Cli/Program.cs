@@ -12,6 +12,7 @@ namespace Gua.QA.Cli;
 internal static class Program
 {
     private const string Usage = """
+        gua-qa cloud-auth register --origin <https-origin> --project <project> --name <name>
         gua-qa cloud-auth store [--origin <https-origin>] --project <project>
         gua-qa cloud enable (--profile <id> | --ui-project <path>) [--project <project>] [--runner-id <id>] [--origin <https-origin>] [--config <file>]
         gua-qa schema
@@ -45,6 +46,8 @@ internal static class Program
             return 0;
         }
         if (args is ["--help"] or ["-h"]) { Console.WriteLine(Usage); return 0; }
+        if (args is ["cloud-auth", "register", "--origin", var site, "--project", var target, "--name", var runnerName])
+            return await RunnerRegistration.ExecuteAsync(site, target, runnerName, stop.Token);
         if (args is ["cloud-auth", "store", "--origin", var origin, "--project", var project])
             return await CloudAuthCommand.StoreAsync(origin, project, stop.Token);
         if (args is ["cloud-auth", "store", "--project", var projectFirst, "--origin", var originLast])

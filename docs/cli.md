@@ -2,6 +2,52 @@
 
 `gua-qa` は .NET 10 のツールです。Runner 管理者が用意した `gua-qa.json` からプロファイルを選択し、成果物の取得とビルド、端末の予約、ゲームの起動、テストの実行、結果の保存を行います。[設定スキーマ v1](schemas/gua-qa-v1.schema.json) はツールにも同梱されています。
 
+## Windows で AI と Runner を登録する
+
+.NET 10 SDK と PowerShell 7 を用意し、同じ PC で Gua Cloud の会員画面を開きます。
+WebMCP の `list_projects` で対象を確認し、`get_runner_setup_guide` を読みます。
+CLI の `--help` に `cloud-auth register` がない場合はこの機能を含む公式ソースを使用します。
+次の例はこのリポジトリのルートから実行します。出力先にはチェックアウト外の新しいフォルダーを指定してください。
+
+```powershell
+$origin = 'https://cloud.gua-project.dev'
+$project = '<project-id>'
+$dir = Join-Path $HOME "GuaQA/$project"
+New-Item -ItemType Directory -Path $dir -ErrorAction Stop | Out-Null
+$cli = Join-Path $dir 'tools/gua-qa.exe'
+$config = Join-Path $dir 'gua-qa.json'
+dotnet publish src/Gua.QA.Cli -c Release -o "$dir/tools"
+if ($LASTEXITCODE) { throw 'CLI build failed' }
+Copy-Item -LiteralPath "$dir/tools/Gua.QA.Cli.exe" -Destination $cli -ErrorAction Stop
+& $cli --help
+dotnet build examples/Gua.UiTests -c Release
+if ($LASTEXITCODE) { throw 'Sample build failed' }
+& $cli cloud-auth register --origin $origin --project $project --name 'Windows QA'
+```
+
+CLI を実行したまま標準出力の registrationId を `approve_runner_registration` に渡します。
+管理者は必ず自分の PC に表示された ID と確認画面を照合してください。10 分で失効します。
+承認後に CLI は Windows 資格情報マネージャーへ保存し、runnerId を出力します。
+同じ接続先・プロジェクトの Playtest または QA の資格情報があると停止します。
+承認後の保存失敗や中断時は Cloud で未使用の登録を確認し、管理者が失効させてから再申請します。
+
+```powershell
+& $cli cloud enable --ui-project ./examples/Gua.UiTests --origin $origin --project $project --runner-id '<runnerId>' --config $config
+if ($LASTEXITCODE) { throw 'Configuration failed' }
+```
+
+**ここで停止し、登録承認とは別に利用者へ起動方法を質問します。**
+常駐すると現在のユーザーのログオン時にバックグラウンドで起動し、Cloud の依頼でこの PC でテストを実行します。
+異常終了時は 1 分間隔で最大 3 回再起動します。後で解除できます。
+
+- 明示的に常駐を許可した場合のみ `./scripts/Start-GuaRunner.ps1 -Project $project -Cli $cli -Config $config -Mode Logon` を実行します。
+- 今回だけの場合は同じスクリプトに `-Mode Once` を指定し、終了方法として出力されたプロセス ID を案内します。
+- 登録のみ、無回答、拒否の場合はタスクもプロセスも作成しません。登録を保持します。
+
+既存タスクは変更せず、変更が必要なら差分を提示して別途許可を得ます。起動後は `list_runners` で該当 ID が online かつ desktop を公開していることを確認します。
+常駐を停止するには `Stop-ScheduledTask -TaskPath '\' -TaskName "Gua QA Runner - $project"`、解除には停止後に `Unregister-ScheduledTask -TaskPath '\' -TaskName "Gua QA Runner - $project"` を使います。
+この承認手順は AI 向けの指示です。Cloud は外部 AI の PowerShell 実行を制御できません。
+
 ## ローカルだけで試す
 
 .NET 10 SDK と CLI を用意し、リポジトリ直下で次のコマンドを実行します。設定ファイルや Cloud アカウントの準備は不要です。[CLI の導入手順](../README.md#導入する)
