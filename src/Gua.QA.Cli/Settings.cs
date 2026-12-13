@@ -75,7 +75,7 @@ internal sealed record VisualScenario(string Environment, int Width, int Height,
 internal sealed record IosTarget(string Name, string BundleId, string Mode = "launch");
 internal sealed record Profile(Source Source, TestSpec Test, Guid? DeviceId = null, string Output = "local", int TimeoutSeconds = 300,
     string[]? GameArguments = null, bool AllowGitHubSource = false, IosTarget? Ios = null,
-    bool IncludeRepositoryPaths = false)
+    bool IncludeRepositoryPaths = true)
 {
     internal IProductProvider BindProduct(Settings settings, HttpClient http)
     {

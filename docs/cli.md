@@ -80,9 +80,10 @@ CLI はゲームの起動後、同じ Run の環境変数を渡して `dotnet vs
 
 ### UI テストの失敗行をリポジトリと対応付ける
 
-送信先の Cloud が新しいフィールドを受け付けるようになってから、対象プロファイルの
-`allowGitHubSource` と同じ階層に `"includeRepositoryPaths": true` を指定します。
-既定値は `false` です。未対応の Cloud は追加フィールドを含む Run を拒否します。
+`includeRepositoryPaths` の既定値は `true` です。既存のプロファイルでも設定を省略すると有効になります。
+相対パスを送信しない場合は、対象プロファイルの `allowGitHubSource` と同じ階層に
+`"includeRepositoryPaths": false` を指定してください。未対応の Cloud は追加フィールドを含む
+Run を拒否するため、受信側の更新が済むまでは実行前に無効にしてください。
 
 有効にすると、Git ビルドに使ったコミットの通常ファイルと TRX の絶対パスを照合します。
 GitHub 自動実行ではジョブが指定したコミットが対象です。該当する場合のみ、ローカルの

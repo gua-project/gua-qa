@@ -84,7 +84,7 @@
         },
         "includeRepositoryPaths": {
           "type": "boolean",
-          "default": false
+          "default": true
         },
         "allowGitHubSource": {
           "type": "boolean",

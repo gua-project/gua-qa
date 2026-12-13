@@ -356,9 +356,10 @@ public sealed class CloudJobTests : IDisposable
         });
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public Task AutomaticUiFailureReachesRunEndpoint(bool enabled) =>
+    [InlineData(null, true)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public Task AutomaticUiFailureReachesRunEndpoint(bool? configured, bool enabled) =>
         WithRepository(async (repository, commits) =>
         {
             var device = new Device();
@@ -366,9 +367,13 @@ public sealed class CloudJobTests : IDisposable
             using var jobs = Client();
             using var reporter = new RunnerCloudClient(endpoint, "runner", RunnerPermissions.SubmitRuns,
                 new Credentials(), server, root.FullName);
-            var spec = new Profile(new Godot(repository, "refs/heads/main", commits[0], "unused", "preset"),
+            var json = JsonSerializer.SerializeToNode(new Profile(
+                new Godot(repository, "refs/heads/main", commits[0], "unused", "preset"),
                 new TestSpec("ui", "git", ["--version"]), device.DeviceId, "cloud",
-                AllowGitHubSource: true, IncludeRepositoryPaths: enabled);
+                AllowGitHubSource: true), Settings.Json)!.AsObject();
+            if (configured.HasValue) json["includeRepositoryPaths"] = configured.Value;
+            else json.Remove("includeRepositoryPaths");
+            var spec = json.Deserialize<Profile>(Settings.Json)!;
             var config = new Settings(1, root.FullName, root.FullName, new() { ["desktop"] = spec });
             var test = new ProfileTest(config, "desktop", spec, reporter, true);
             using var http = new HttpClient();
