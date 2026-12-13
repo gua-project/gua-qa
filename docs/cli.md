@@ -2,6 +2,23 @@
 
 `gua-qa` は .NET 10 のツールです。Runner 管理者が用意した `gua-qa.json` からプロファイルを選択し、成果物の取得とビルド、端末の予約、ゲームの起動、テストの実行、結果の保存を行います。[設定スキーマ v1](schemas/gua-qa-v1.schema.json) はツールにも同梱されています。
 
+## cloud-auth register（Windows）
+
+```text
+gua-qa cloud-auth register --origin <https-origin> --project <project-id> --name <display-name>
+```
+
+Windows の現在のユーザーで Runner の登録を申請します。コマンドを終了せず、組織管理者が Cloud の確認画面と最初の出力の `registrationId` を照合し、10 分以内に承認します。
+
+| 標準出力（1 行ごとの JSON） | 意味 |
+| --- | --- |
+| `{"registrationId":"…"}` | 承認待ちです。まだ登録は完了していません。 |
+| `{"runnerId":"…"}` | 資格情報を Windows 資格情報マネージャーに保存しました。終了コード 0 を確認し、`cloud enable --runner-id` にこの ID を使います。 |
+
+資格情報の平文は表示しません。同じ接続先とプロジェクトで QA または Playtest の資格情報が保存済みなら上書きせずに停止します。失敗時は終了コード 3、タイムアウトやキャンセル時は 4 です。再申請前に Cloud で登録状態を確認してください。
+
+このコマンドは Runner を起動せず、Windows のタスクも作成しません。AI に導入から任せる場合は [Windows Runner の AI 向け実行手順](agents/runner-setup-windows.md) を使用してください。
+
 ## ローカルだけで試す
 
 .NET 10 SDK と CLI を用意し、リポジトリ直下で次のコマンドを実行します。設定ファイルや Cloud アカウントの準備は不要です。[CLI の導入手順](../README.md#導入する)

@@ -58,6 +58,18 @@ public sealed class WindowsRunnerCredentials : RunnerCredentialStore
         finally { CredFree(pointer); }
     }
 
+    public bool Exists(RunnerEndpoint endpoint)
+    {
+        RequireWindows();
+        if (CredReadW(endpoint.CredentialTarget, 1, 0, out var pointer))
+        {
+            CredFree(pointer);
+            return true;
+        }
+        if (Marshal.GetLastWin32Error() == 1168) return false;
+        throw new IOException("Cannot check the existing runner credential.");
+    }
+
     public override void Forget(RunnerEndpoint endpoint)
     {
         RequireWindows();
