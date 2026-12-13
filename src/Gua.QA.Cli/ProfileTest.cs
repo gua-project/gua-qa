@@ -27,14 +27,14 @@ internal sealed class ProfileTest(Settings settings, string profileId, Profile p
         IReadOnlyList<ArtifactReference> artifacts;
         UiCaseSummary? uiCases = null;
         if (profile.Test.Assembly != null)
-            (exit, artifacts, uiCases) = await UiTestAssembly.ReadResultAsync(report, exit, token);
+            (exit, artifacts, uiCases) = await UiTestAssembly.ReadResultAsync(report, exit, token, context.Product.Sources);
         else
         {
             artifacts = await report.ReadAdapterArtifactsAsync(token);
             if (profile.Test.Type == "ui" && artifacts.Where(a => a.Kind == "ui-test-results").Take(2).ToArray() is [var trx])
             {
                 using var input = report.OpenArtifact(trx.Path);
-                uiCases = TrxCaseSummary.Read(input, token);
+                uiCases = TrxCaseSummary.Read(input, token, context.Product.Sources);
             }
         }
         if (exit == 0 && uiCases?.Failed > 0) exit = 1;

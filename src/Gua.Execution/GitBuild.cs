@@ -7,6 +7,8 @@ namespace Gua.Execution;
 public sealed record GitBuild(string Repository, string TrustedRef, string CommitSha, string ScratchRoot,
     IBuildProvider Provider) : IProductProvider
 {
+    public bool CaptureSourceFiles { get; init; }
+
     public async Task<Product> AcquireAsync(CancellationToken token)
     {
         if (!Path.IsPathFullyQualified(ScratchRoot) || !Regex.IsMatch(CommitSha, @"\A[0-9a-fA-F]{40}\z") ||
@@ -28,10 +30,11 @@ public sealed record GitBuild(string Repository, string TrustedRef, string Commi
             await Git("update-ref", "refs/heads/verified-build", CommitSha);
             await Git("merge-base", "--is-ancestor", CommitSha, "FETCH_HEAD");
             await Git("checkout", "--quiet", "--detach", CommitSha);
+            var sources = CaptureSourceFiles ? await CheckoutSources.ReadAsync(stage, CommitSha, token) : null;
             var product = await Provider.BuildAsync(stage, CommitSha, token);
             if (product.CommitSha != null && !product.CommitSha.Equals(CommitSha, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Build returned a different commit.");
-            return product with { CommitSha = CommitSha };
+            return product with { CommitSha = CommitSha, Sources = sources };
         }
         finally
         {

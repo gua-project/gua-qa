@@ -9,7 +9,7 @@ internal static class TrxCaseSummary
 {
     private static readonly XNamespace Ns = "http://microsoft.com/schemas/VisualStudio/TeamTest/2010";
 
-    internal static UiCaseSummary? Read(Stream input, CancellationToken token)
+    internal static UiCaseSummary? Read(Stream input, CancellationToken token, Gua.Execution.CheckoutSources? sources = null)
     {
         // Large diagnostic output stays available in the local TRX.
         if (input.Length > 64 * 1024 * 1024) return null;
@@ -48,7 +48,7 @@ internal static class TrxCaseSummary
                     if (failures.Count < 256)
                     {
                         var stack = item.Element(Ns + "Output")?.Element(Ns + "ErrorInfo")?.Element(Ns + "StackTrace");
-                        failures.Add(new(name ?? "テスト名未取得", Location(stack?.Value)));
+                        failures.Add(new(name ?? "テスト名未取得", Location(stack?.Value, sources)));
                     }
                     break;
                 default: return null;
@@ -82,7 +82,7 @@ internal static class TrxCaseSummary
         return $"{type}.{member}";
     }
 
-    private static UiFailureLocation? Location(string? stack)
+    private static UiFailureLocation? Location(string? stack, Gua.Execution.CheckoutSources? sources)
     {
         if (stack == null) return null;
         foreach (var frame in stack.Split('\n'))
@@ -92,9 +92,10 @@ internal static class TrxCaseSummary
             if (!match.Success)
                 match = Regex.Match(frame.Trim(), @"^(?<file>.+?)\((?<line>\d+)(?:,\d+)?\):\s");
             if (!match.Success || !int.TryParse(match.Groups["line"].Value, out var line) || line < 1) continue;
-            var file = match.Groups["file"].Value.Replace('\\', '/').Split('/')[^1];
-            if (file.Length is > 0 and <= 255 && !file.Contains(':') && !file.Any(char.IsControl))
-                return new(file, line);
+            var path = match.Groups["file"].Value;
+            var file = path.Replace('\\', '/').Split('/')[^1];
+            if (file.Length is > 0 and <= 255 && file is not ("." or "..") && !file.Contains(':') && !file.Any(char.IsControl))
+                return new(file, line) { RepositoryRelativePath = sources?.Resolve(path) };
         }
         return null;
     }

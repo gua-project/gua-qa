@@ -2,7 +2,11 @@ using System.Text.Json.Serialization;
 
 namespace Gua.Reporting;
 
-public sealed record UiFailureLocation(string File, int Line);
+public sealed record UiFailureLocation(string File, int Line)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? RepositoryRelativePath { get; init; }
+}
 public sealed record UiCaseFailure(string Name,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] UiFailureLocation? Location);
 public sealed record UiItemResult(string Name, int Passed, int Failed, int Skipped);

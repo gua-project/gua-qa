@@ -5,6 +5,8 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Gua.Execution;
 using Gua.Execution.Cloud;
+using Gua.QA.Cli;
+using Gua.Reporting;
 using Gua.QA.Runner;
 using Xunit;
 
@@ -36,6 +38,7 @@ public sealed class CloudJobTests : IDisposable
         internal Func<int, HttpStatusCode> Complete = _ => HttpStatusCode.NoContent;
         internal readonly List<JsonElement> Completions = [];
         internal JsonElement Advertisement;
+        internal JsonElement Submitted;
         internal int Beats;
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
@@ -43,9 +46,14 @@ public sealed class CloudJobTests : IDisposable
             var uri = request.RequestUri!;
             Assert.Equal(HttpMethod.Post, request.Method);
             if (uri.AbsolutePath.EndsWith("/token"))
-                return Json(new { id = "runner", scope = "jobs:work", accessToken = "temporary", expiresAt = DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeSeconds() });
+                return Json(new { id = "runner", scope = uri.Query["?scope=".Length..], accessToken = "temporary", expiresAt = DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeSeconds() });
             Assert.Equal("Bearer temporary", request.Headers.Authorization!.ToString());
             var body = await request.Content!.ReadFromJsonAsync<JsonElement>(ct);
+            if (uri.AbsolutePath.EndsWith("/runs"))
+            {
+                Submitted = body;
+                return Json(new { runId = body.GetProperty("runId").GetString() });
+            }
             if (uri.AbsolutePath.EndsWith("/claim"))
             {
                 Advertisement = body;
@@ -260,8 +268,10 @@ public sealed class CloudJobTests : IDisposable
 
     private sealed class FixtureBuild(string products) : IBuildProvider
     {
+        internal string Checkout { get; private set; } = "";
         public async Task<Product> BuildAsync(string sourceDirectory, string commitSha, CancellationToken token)
         {
+            Checkout = sourceDirectory;
             string file = Path.Combine(products, Guid.NewGuid().ToString("N"));
             byte[] bytes = await File.ReadAllBytesAsync(Path.Combine(sourceDirectory, "game"), token);
             await File.WriteAllBytesAsync(file, bytes, token);
@@ -269,8 +279,7 @@ public sealed class CloudJobTests : IDisposable
         }
     }
 
-    [Fact]
-    public async Task TwoAutomaticCommitsAndManualPinRunThroughTheSameProfile()
+    private async Task WithRepository(Func<string, List<string>, Task> run)
     {
         string repo = root.CreateSubdirectory("upstream").FullName;
         async Task<string> Git(params string[] args)
@@ -295,10 +304,25 @@ public sealed class CloudJobTests : IDisposable
             foreach (var content in new[] { "first", "second" })
             {
                 File.WriteAllText(Path.Combine(repo, "game"), content);
-                await Git("add", "game");
+                if (content == "second")
+                    foreach (var folder in new[] { "tests/UI", "tests/Integration" })
+                    {
+                        var directory = Directory.CreateDirectory(Path.Combine(repo, folder));
+                        File.WriteAllText(Path.Combine(directory.FullName, "MenuTests.cs"), new string('\n', 41) + "// " + folder);
+                    }
+                await Git("add", ".");
                 await Git("-c", "user.name=fixture", "-c", "user.email=fixture@localhost", "commit", "-m", content);
                 commits.Add(await Git("rev-parse", "HEAD"));
             }
+            await run(repository, commits);
+        }
+        finally { Environment.SetEnvironmentVariable("GIT_CONFIG_GLOBAL", original); }
+    }
+
+    [Fact]
+    public Task TwoAutomaticCommitsAndManualPinRunThroughTheSameProfile() =>
+        WithRepository(async (repository, commits) =>
+        {
             var device = new Device();
             var runs = new List<(string Job, string? Sha, string Bytes, string Run)>();
             var profile = Profile(device, (_, _) => throw new InvalidOperationException()) with
@@ -329,9 +353,63 @@ public sealed class CloudJobTests : IDisposable
             Assert.Equal(3, runs.Select(r => r.Run).Distinct().Count());
             Assert.Equal(3, device.Disposals);
             Assert.All(server.Completions, c => Assert.Equal("CliExit0", c.GetProperty("outcome").GetString()));
-        }
-        finally { Environment.SetEnvironmentVariable("GIT_CONFIG_GLOBAL", original); }
-    }
+        });
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task AutomaticUiFailureReachesRunEndpoint(bool enabled) =>
+        WithRepository(async (repository, commits) =>
+        {
+            var device = new Device();
+            var builder = new FixtureBuild(root.FullName);
+            using var jobs = Client();
+            using var reporter = new RunnerCloudClient(endpoint, "runner", RunnerPermissions.SubmitRuns,
+                new Credentials(), server, root.FullName);
+            var spec = new Profile(new Godot(repository, "refs/heads/main", commits[0], "unused", "preset"),
+                new TestSpec("ui", "git", ["--version"]), device.DeviceId, "cloud",
+                AllowGitHubSource: true, IncludeRepositoryPaths: enabled);
+            var config = new Settings(1, root.FullName, root.FullName, new() { ["desktop"] = spec });
+            var test = new ProfileTest(config, "desktop", spec, reporter, true);
+            using var http = new HttpClient();
+            var build = Assert.IsType<GitBuild>(spec.BindProduct(config, http));
+            var profile = Profile(device, (_, _) => throw new InvalidOperationException()) with
+            {
+                AllowGitHubSource = true,
+                Product = build with { Provider = builder },
+                Adapter = async (attempt, context, ct) =>
+                {
+                    Assert.False(Directory.Exists(builder.Checkout));
+                    var report = new LocalReport(Path.Combine(root.FullName, "runs"), attempt.RunId);
+                    var path = System.Security.SecurityElement.Escape(Path.Combine(builder.Checkout, "tests", "UI", "MenuTests.cs"));
+                    var trx = System.Text.Encoding.UTF8.GetBytes($"""
+                        <TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+                          <Results><UnitTestResult outcome="Failed"><Output><ErrorInfo>
+                            <StackTrace>{path}(42,3): at MenuTests.SaveSettings()</StackTrace>
+                          </ErrorInfo></Output></UnitTestResult></Results>
+                          <ResultSummary><Counters total="1"/></ResultSummary>
+                        </TestRun>
+                        """);
+                    await File.WriteAllBytesAsync(Path.Combine(report.DirectoryPath, "ui.trx"), trx, ct);
+                    var artifact = new ArtifactReference(attempt.RunId, "ui-test-results", "ui.trx", trx.Length,
+                        Convert.ToHexStringLower(SHA256.HashData(trx)));
+                    await File.WriteAllBytesAsync(Path.Combine(report.DirectoryPath, "artifacts.json"),
+                        JsonSerializer.SerializeToUtf8Bytes(new[] { artifact }, Settings.Json), ct);
+                    return await test.ExecuteAsync(attempt, context, ct);
+                }
+            };
+            server.Assignment = Manual with { Trigger = "automatic", Source = new("example/offline-fixture", "refs/heads/main", commits[1]) };
+            await Worker(jobs, profile).PollAsync(default);
+            var body = server.Submitted;
+            Assert.Equal(commits[1], body.GetProperty("commitSha").GetString());
+            var location = body.GetProperty("uiCases").GetProperty("failures")[0].GetProperty("location");
+            Assert.Equal("MenuTests.cs", location.GetProperty("file").GetString());
+            Assert.Equal(42, location.GetProperty("line").GetInt32());
+            Assert.Equal(enabled, location.TryGetProperty("repositoryRelativePath", out var relative));
+            if (enabled) Assert.Equal("tests/UI/MenuTests.cs", relative.GetString());
+            Assert.DoesNotContain("checkout-", body.GetRawText());
+            Assert.DoesNotContain("SaveSettings", body.GetRawText());
+        });
 
     public void Dispose()
     {

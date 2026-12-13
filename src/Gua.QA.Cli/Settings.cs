@@ -74,8 +74,16 @@ internal sealed record VisualScenario(string Environment, int Width, int Height,
 }
 internal sealed record IosTarget(string Name, string BundleId, string Mode = "launch");
 internal sealed record Profile(Source Source, TestSpec Test, Guid? DeviceId = null, string Output = "local", int TimeoutSeconds = 300,
-    string[]? GameArguments = null, bool AllowGitHubSource = false, IosTarget? Ios = null)
+    string[]? GameArguments = null, bool AllowGitHubSource = false, IosTarget? Ios = null,
+    bool IncludeRepositoryPaths = false)
 {
+    internal IProductProvider BindProduct(Settings settings, HttpClient http)
+    {
+        var product = Source.Bind(settings, http);
+        return IncludeRepositoryPaths && Test.Type == "ui" && product is GitBuild git
+            ? git with { CaptureSourceFiles = true } : product;
+    }
+
     internal void Validate(Settings config)
     {
         if ((Ios == null) == (DeviceId == null) || DeviceId == Guid.Empty || TimeoutSeconds is < 1 or > 86400 || Output is not ("local" or "cloud"))
