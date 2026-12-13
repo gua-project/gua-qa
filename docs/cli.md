@@ -78,6 +78,23 @@ CLI はゲームの起動後、同じ Run の環境変数を渡して `dotnet vs
 
 既存の UI・Visual プロファイルで Cloud 出力を有効にするには `gua-qa cloud enable --profile desktop --project <project> --runner-id <runnerId>` を実行します。接続設定がある場合は `gua-qa cloud enable --profile visual` のようにプロファイル名だけ指定できます。接続設定はファイル内の Cloud 出力プロファイルで共有します。設定ファイルは既定で作業ディレクトリの `gua-qa.json` です。`--config` で別のファイルを指定できます。
 
+### UI テストの失敗行をリポジトリと対応付ける
+
+`includeRepositoryPaths` の既定値は `false` です。未対応の Cloud は追加フィールドを含む Run を拒否します。
+送信先が `repositoryRelativePath` に対応していることを確認してから、対象プロファイルの
+`allowGitHubSource` と同じ階層に `"includeRepositoryPaths": true` を指定してください。
+
+有効にすると、Git ビルドに使ったコミットの通常ファイルと TRX の絶対パスを照合します。
+GitHub 自動実行ではジョブが指定したコミットが対象です。該当する場合のみ、ローカルの
+`envelope.json` と Cloud Run v2 の `uiCases.failures[].location` に次のように記録します。
+
+    { "file": "MenuTests.cs", "line": 42, "repositoryRelativePath": "tests/UI/MenuTests.cs" }
+
+パスの起点はチェックアウトのルートで、区切りは `/` です。別の場所でビルドした DLL、
+相対パスだけのフレーム、未追跡ファイルなど、対応を確認できない場合は従来のファイル名と
+行番号のみを送ります。位置情報を取得できなければ `location` 自体を省略します。
+後から設定を変更しても、作成済みの Run の送信・再送に含まれる位置情報は変わりません。
+
 ## Cloud ジョブと iOS
 
 `gua-qa listen --config "$HOME/GuaQA/gua-qa.json"` は、チェックアウト外に配置した設定からプロファイルを読み込み、ジョブを待ち受けます。GitHub の自動ジョブを許可する Git プロファイルにだけ `allowGitHubSource: true` を設定します。手動ジョブは設定済みの SHA を使います。Ctrl+C で停止できます。

@@ -82,6 +82,10 @@
           "maximum": 86400,
           "default": 300
         },
+        "includeRepositoryPaths": {
+          "type": "boolean",
+          "default": false
+        },
         "allowGitHubSource": {
           "type": "boolean",
           "default": false

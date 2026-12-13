@@ -7,6 +7,9 @@ namespace Gua.Execution;
 // an app bundle, so directory products and single-file products use the same contract.
 public sealed record Product(string ProductPath, string EntryPoint, string Sha256, string? CommitSha = null)
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    public CheckoutSources? Sources { get; internal init; }
+
     public async Task<VerifiedProduct> VerifyAsync(string approvedRoot, CancellationToken token)
     {
         if (CommitSha is not null && !Regex.IsMatch(CommitSha, @"\A[0-9a-fA-F]{40}\z"))
@@ -19,7 +22,7 @@ public sealed record Product(string ProductPath, string EntryPoint, string Sha25
         string digest = Convert.ToHexString(await SHA256.HashDataAsync(stream, token));
         if (!digest.Equals(Sha256, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Product hash mismatch.");
-        return new VerifiedProduct(product, entry, digest, CommitSha);
+        return new VerifiedProduct(product, entry, digest, CommitSha) { Sources = Sources };
     }
 
     internal static bool IsWithin(string root, string path)
@@ -41,4 +44,8 @@ public sealed record Product(string ProductPath, string EntryPoint, string Sha25
         return full;
     }
 }
-public sealed record VerifiedProduct(string Path, string EntryPoint, string Sha256, string? CommitSha);
+public sealed record VerifiedProduct(string Path, string EntryPoint, string Sha256, string? CommitSha)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public CheckoutSources? Sources { get; internal init; }
+}

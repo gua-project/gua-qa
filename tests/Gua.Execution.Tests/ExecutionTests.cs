@@ -6,6 +6,22 @@ namespace Gua.Execution.Tests;
 
 public sealed class ExecutionTests : IDisposable
 {
+    [Theory]
+    [InlineData(@"C:\Users\dev\repo", @"c:\Users\dev\repo\tests\UI\MenuTests.cs", "tests/UI/MenuTests.cs")]
+    [InlineData("/Users/dev/repo", "/Users/dev/repo/MenuTests.cs", "MenuTests.cs")]
+    [InlineData("/home/dev/repo", "/home/dev/repo/tests/Integration/MenuTests.cs", "tests/Integration/MenuTests.cs")]
+    [InlineData("/repo", "/repo-other/MenuTests.cs", null)]
+    [InlineData("/repo", "/home/dev/MenuTests.cs", null)]
+    [InlineData("/repo", "/repo/../MenuTests.cs", null)]
+    [InlineData("/repo", "/repo/generated/MenuTests.cs", null)]
+    [InlineData("/repo", "MenuTests.cs", null)]
+    [InlineData("/repo", "tests/UI/MenuTests.cs", null)]
+    public void ResolvesOnlyReportedCheckoutFiles(string root, string path, string? expected)
+    {
+        var sources = new CheckoutSources(root, ["MenuTests.cs", "tests/UI/MenuTests.cs", "tests/Integration/MenuTests.cs"]);
+        Assert.Equal(expected, sources.Resolve(path));
+    }
+
     private readonly string root = Directory.CreateTempSubdirectory().FullName;
     private readonly Guid id = Guid.NewGuid();
     private Product Product()

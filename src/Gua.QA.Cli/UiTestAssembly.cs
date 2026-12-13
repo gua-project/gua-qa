@@ -21,7 +21,7 @@ internal static class UiTestAssembly
     }
 
     internal static async Task<(int Exit, IReadOnlyList<ArtifactReference> Artifacts, UiCaseSummary? Cases)> ReadResultAsync(
-        LocalReport report, int exit, CancellationToken token)
+        LocalReport report, int exit, CancellationToken token, Gua.Execution.CheckoutSources? sources = null)
     {
         var result = new FileInfo(Path.Combine(report.DirectoryPath, ResultName));
         if (!result.Exists) return (exit == 0 ? 1 : exit, [], null);
@@ -33,7 +33,7 @@ internal static class UiTestAssembly
         var hash = Convert.ToHexStringLower(await SHA256.HashDataAsync(input, token));
         var artifact = new ArtifactReference(report.RunId, "ui-test-results", ResultName, input.Length, hash);
         input.Position = 0;
-        var cases = TrxCaseSummary.Read(input, token);
+        var cases = TrxCaseSummary.Read(input, token, sources);
         if (exit != 0) return (exit, [artifact], cases);
         input.Position = 0;
         // VSTest can return zero when the assembly has no runnable tests.

@@ -158,7 +158,7 @@ internal static class Program
                 StartMode mode = profile.Ios?.Mode == "attach" ? new StartMode.AttachRuntime() : new StartMode.Launch();
                 return new(config.Cloud?.Project ?? "local", id,
                     new ExecutionHost(Path.Combine(config.StateDirectory, "devices"), config.ProductRoot),
-                    profile.Source.Bind(config, http), device,
+                    profile.BindProduct(config, http), device,
                     mode, TimeSpan.FromSeconds(profile.TimeoutSeconds),
                     new ProfileTest(config, id, profile, reporter, args[0] == "listen", reader).ExecuteAsync, profile.AllowGitHubSource);
             }
