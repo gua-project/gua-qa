@@ -1,53 +1,57 @@
 # gua-qa CLI
 
-`gua-qa` は .NET 10 のツールです。Runner 管理者が用意した `gua-qa.json` からプロファイルを選択し、成果物の取得とビルド、端末の予約、ゲームの起動、テストの実行、結果の保存を行います。[設定スキーマ v1](schemas/gua-qa-v1.schema.json) はツールにも同梱されています。
+**English** | [日本語](cli.ja.md) · [README](../README.md)
 
-## cloud-auth register（Windows）
+[Local sample](#try-it-locally) · [Profiles](#profiles) · [UI](#run-guatesting-ui-tests) · [Artifacts](#upload-reviewed-artifacts) · [Visual](#manage-visual-baselines-locally)
+
+`gua-qa` is a .NET 10 tool. In a configured run, it selects a profile from the runner administrator's `gua-qa.json`, retrieves or builds the game, reserves a device, launches the game, runs tests and saves results. The CLI includes the [v1 configuration schema](schemas/gua-qa-v1.schema.json).
+
+## cloud-auth register (Windows)
 
 ```text
 gua-qa cloud-auth register --origin <https-origin> --project <project-id> --name <display-name>
 ```
 
-Windows の現在のユーザーで Runner の登録を申請します。コマンドを終了せず、組織管理者が Cloud の確認画面と最初の出力の `registrationId` を照合し、10 分以内に承認します。
+Request registration for the current Windows user. Leave the command running. An organization administrator must match the first `registrationId` printed by the CLI against the Cloud confirmation page and approve it within 10 minutes.
 
-| 標準出力（1 行ごとの JSON） | 意味 |
+| Standard output (one JSON object per line) | Meaning |
 | --- | --- |
-| `{"registrationId":"…"}` | 承認待ちです。まだ登録は完了していません。 |
-| `{"runnerId":"…"}` | 資格情報を Windows 資格情報マネージャーに保存しました。終了コード 0 を確認し、`cloud enable --runner-id` にこの ID を使います。 |
+| `{"registrationId":"…"}` | Awaiting approval. Registration is still pending. |
+| `{"runnerId":"…"}` | The credential is in Windows Credential Manager. Check for exit code 0 and use this ID with `cloud enable --runner-id`. |
 
-資格情報の平文は表示しません。同じ接続先とプロジェクトで QA または Playtest の資格情報が保存済みなら上書きせずに停止します。失敗時は終了コード 3、タイムアウトやキャンセル時は 4 です。再申請前に Cloud で登録状態を確認してください。
+The command keeps the credential hidden and stops if QA or Playtest already saved one for this origin and project. It exits with 3 on failure or 4 on timeout or cancellation. Check the registration status in Cloud before trying again.
 
-このコマンドは Runner を起動せず、Windows のタスクも作成しません。AI に導入から任せる場合は [Windows Runner の AI 向け実行手順](agents/runner-setup-windows.md) を使用してください。
+Registration leaves the runner stopped and creates no scheduled task. For agent-assisted setup, see the [Windows runner guide](agents/runner-setup-windows.md).
 
-## ローカルだけで試す
+## Try it locally
 
-.NET 10 SDK と CLI を用意し、リポジトリ直下で次のコマンドを実行します。設定ファイルや Cloud アカウントの準備は不要です。[CLI の導入手順](../README.md#導入する)
+With the .NET 10 SDK and [CLI](../README.md#install-the-cli) installed, run this from the repository root. You can skip configuration and Cloud sign-up.
 
 ```sh
 gua-qa run --ui-project ./examples/Gua.UiTests
 ```
 
-CLI がプロジェクトをビルドして UI テストを実行し、`result.json` の保存先を表示します。同じディレクトリの `ui.trx` で個々のテスト結果を確認できます。
+The CLI builds the project, runs the UI tests and prints the path to `result.json`. Open `ui.trx` in the same directory for individual results.
 
-## プロファイル
+## Profiles
 
-設定ファイルは Runner 管理者がローカルで管理します。`listen` に渡すファイルは、ゲームのチェックアウト先とは別の、管理者が書き込める場所に置いてください。このファイルで実行ツール、アダプター、許可するルートディレクトリを指定します。秘密情報を記載する必要はありません。
+The runner administrator manages the configuration locally. Store the file used by `listen` outside the game checkout in an administrator-controlled directory. It defines the tools, adapters and allowed roots. Keep secrets out of it.
 
-`gua-qa validate --config ./gua-qa.json` は設定の形式と組み合わせを検査します。実ファイル・ハッシュ・資格情報・端末の照合は実行時に行います。`gua-qa schema` でインストール済みバージョンのスキーマを取得できます。
+Run `gua-qa validate --config ./gua-qa.json` to check the structure and combinations of settings. QA verifies files, hashes, credentials and devices at runtime. Use `gua-qa schema` to print the schema for the installed version.
 
-- `schemaVersion` は整数の `1` です。`productRoot` は承認済み成果物ルート、`stateDirectory` は Runner が継続して使用する作業ルートです。どちらも絶対パスを指定します。
-- `profiles` のキーが CLI と Cloud で指定するプロファイル ID です。各プロファイルで `source`、`test`、端末を指定します。`timeoutSeconds` はビルドからテスト終了までの制限時間で、既定値は300秒です。
-- デスクトップでは `deviceId` に固定 UUID を指定し、`gameArguments` は引数の配列で渡します。iOS は後述の `ios` を使います。
+- Set `schemaVersion` to the integer `1`. Use absolute paths for `productRoot` (approved product root) and `stateDirectory` (persistent runner state).
+- Each key in `profiles` is a profile ID used by the CLI and Cloud. Specify `source`, `test` and a device. `timeoutSeconds` covers the build through test completion and defaults to 300.
+- On desktop, set `deviceId` to a stable UUID and supply `gameArguments` as an array. For iOS, use [`ios`](#cloud-jobs-and-ios).
 
-| source.provider | 追加の設定 |
+| source.provider | Additional settings |
 | --- | --- |
-| existing | `productPath` と `entryPoint` はどちらも productRoot からの相対パスです。`sha256` は起動ファイルの SHA-256 です。`commitSha` は省略できます。 |
-| ci | `archive` は ZIP ファイルの HTTPS URL です。`archiveSha256` は ZIP 全体の SHA-256 です。`entryPoint` は展開先からの相対パスです。`commitSha` は省略できます。 |
-| godot | `repository`、`trustedRef`、`commitSha` に加え、Godot の `editor` の絶対パスと `preset` を指定します。 |
-| unity | 同じ Git 設定に `editor` の絶対パスと `target`（windows64 または linux64）を指定します。Godot・Unity の `projectDirectory` は チェックアウト先からの相対パスで、既定値はリポジトリのルートです。 |
-| custom | 同じ Git 設定にローカルの `registryFile` の絶対パスと `commandId` を指定します。レジストリには次の形式で登録します。 |
+| existing | Both `productPath` and `entryPoint` are relative to `productRoot`. Set `sha256` to the executable's SHA-256. `commitSha` is optional. |
+| ci | Set `archive` to an HTTPS ZIP URL and `archiveSha256` to the digest of the entire ZIP. `entryPoint` is relative to the extraction directory. `commitSha` is optional. |
+| godot | Supply `repository`, `trustedRef`, `commitSha`, an absolute `editor` path and a Godot export `preset`. |
+| unity | Use the same Git fields, an absolute `editor` path and a `target` of `windows64` or `linux64`. For both engines, `projectDirectory` is relative to the checkout and defaults to its root. |
+| custom | Use the same Git fields, an absolute path to a local `registryFile` and a `commandId`. |
 
-独自コマンドの登録例です。ビルドツールは `GUA_BUILD_OUTPUT` が示すディレクトリにゲームを出力します。
+This registry defines a custom command called `desktop`. The build tool writes the game to the directory specified by `GUA_BUILD_OUTPUT`.
 
 ```json
 {
@@ -59,113 +63,110 @@ CLI がプロジェクトをビルドして UI テストを実行し、`result.j
 }
 ```
 
-Git の `repository` には、ローカルリポジトリの絶対パスまたは GitHub の HTTPS URL を指定します。`trustedRef` には refs/heads/ または refs/tags/ で始まる ref を、`commitSha` には40桁の固定 SHA を指定します。
+For Git sources, `repository` accepts an absolute local repository path or a GitHub HTTPS URL. Use a full `refs/heads/` or `refs/tags/` ref for `trustedRef` and a fixed 40-character commit SHA for `commitSha`.
 
-## テスト種別と出力
+## Test types and output
 
-`test: { "type": "process" }` は起動したデスクトッププロセスの終了を待ち、終了コードを取得します。`ui`・`visual`・`playtest` では、ホストにインストールした製品アダプターの絶対パスを `test.executable`、その製品のテスト定義・オプションを `test.arguments` に配列で指定します。シナリオや画像比較条件の記法は各製品が管理します。UI テスト DLL を直接実行する設定は次節で説明します。Visual と Playtest の統合は #14・#16 で進捗を確認できます。
+A `test` object of `{"type":"process"}` waits for the desktop game to exit and records its exit code. For external `ui`, `visual` or `playtest` adapters, set `test.executable` to the absolute executable path and `test.arguments` to an array of test definitions and options. You can also [run a UI assembly directly](#run-guatesting-ui-tests) or [configure Visual comparisons](#manage-visual-baselines-locally).
 
-アダプターの作業ディレクトリは Run 専用の `stateDirectory/runs/<runId>/` です。CLI は環境変数 `GUA_QA_RUN_ID`、`GUA_QA_DEVICE_ID`、デスクトップの `GUA_QA_PROCESS_ID`、`GUA_QA_PRODUCT`、`GUA_QA_BUILD_SHA256`、`GUA_QA_COMMIT_SHA`、`GUA_QA_TRIGGER`、`GUA_QA_OUTPUT`（出力先）、`GUA_QA_OUTPUT_MODE` を渡します。アダプターの終了コードは 0〜99 で、0 が成功を表します。範囲外の値は失敗として 1 に変換します。
+The adapter runs in `stateDirectory/runs/<runId>/`. QA passes `GUA_QA_RUN_ID`, `GUA_QA_DEVICE_ID`, `GUA_QA_PROCESS_ID` (desktop), `GUA_QA_PRODUCT`, `GUA_QA_BUILD_SHA256`, `GUA_QA_COMMIT_SHA`, `GUA_QA_TRIGGER`, `GUA_QA_OUTPUT` (output directory) and `GUA_QA_OUTPUT_MODE`. Adapter exit codes range from 0 to 99. Zero means success. QA maps out-of-range values to 1.
 
-- `output: "local"` が既定値です。テストが終了すると同ディレクトリの `result.json` に Run ID、プロファイル、テスト種別、検証済み SHA-256、コミット、テスト終了コードを保存し、そのパスを表示します。
-- `output: "cloud"` の UI・Visual テストは、ローカルの共通レポートから Run v2 を生成します。UTC の開始・終了時刻、プロファイル、端末 GUID、対象 OS、ビルドの SHA-256、確認できたコミット、合否と終了コードを送ります。Cloud Job では Job ID と Attempt ID も含みます。UI のケース内訳と Visual の画面別結果は取得できた場合だけ送ります。チェックポイントのない Visual も v2 です。
-- UI・Visual はアダプターの `cloud-run.json` を読みません。初回送信に TRX・画像本体やローカルパスは含まれません。成果物を共有する場合は別途レビューして送信します。Playtest など従来形式を使うテストでは、実行と一致する Run ID、trigger、commitSha、終了コードを含む最大 16 KiB の external-run v1 形式の `cloud-run.json` が必要です。
-- `cloud` には `project` と `runnerId` を設定します。`origin` の既定値は `https://cloud.gua-project.dev/` です。独自の HTTPS 接続先は `cloud enable` と `cloud-auth store` の両方に `--origin <origin>` で指定します。Windows の Runner では、PowerShell 7 で `Read-Host -MaskInput | gua-qa cloud-auth store --project <project>` を実行して登録資格情報を保存します。同じ Windows ユーザー・接続先・プロジェクトに保存済みの資格情報は Playtest と共有されます。macOS では Runner ユーザーのキーチェーンに保存します。入力例は [README の Cloud 連携手順](../README.md#gua-cloud-と連携する)を参照してください。`listen` も同じユーザーで起動し、そのキーチェーンをロック解除しておきます。どちらの OS でも同じ登録コマンドで更新できます。ローカル出力での手動実行には Cloud 設定も資格情報も不要です。
+- `output: "local"` is the default. When the test finishes, QA prints the path to `result.json`. It records the run ID, profile, test type, verified SHA-256, commit and test exit code.
+- With `output: "cloud"`, UI and Visual tests generate a Run v2 submission from the local report. It includes UTC start and finish times, profile, device GUID, target OS, build SHA-256, known commit, outcome and exit code. Cloud jobs include job and attempt IDs. QA includes UI case summaries and Visual checkpoints when available. Visual runs without checkpoints also use v2.
+- UI and Visual ignore adapter-provided `cloud-run.json`. TRX files, image bytes and local paths stay local. Review and share artifacts separately. Legacy adapters such as Playtest must supply an external-run v1 `cloud-run.json` of at most 16 KiB with matching run ID, trigger, commit SHA and exit code.
+- Set `cloud.project` and `cloud.runnerId`. `cloud.origin` defaults to `https://cloud.gua-project.dev/`. For custom HTTPS origins, pass `--origin <origin>` to both `cloud enable` and `cloud-auth store`. Follow the [credential examples](../README.md#connect-to-gua-cloud) to store or update credentials in Windows Credential Manager or macOS Keychain. QA and Playtest share credentials for the same Windows user, origin and project. Run `listen` as the same user and keep the macOS keychain unlocked. Manual local runs can work without Cloud credentials or settings.
 
-### 成果物を確認してから Run を公開する
+### Review artifacts before publishing a run
 
-画像などの Cloud ID を Run 本文に含めたい場合は、UI・Visual を `output: "local"` で手動実行します。成果物を確認した後、同じ `stateDirectory` と Cloud の接続設定を使って次の順に送ります。
+To include artifact IDs in a UI or Visual submission, run the profile manually with `output: "local"`. Review the files, then use the same `stateDirectory` and Cloud settings to upload the artifacts before the run.
 
 ```powershell
 gua-qa artifacts send --config ./gua-qa.json --run <runId> --kind image --reviewed-sha256 <digest>
 gua-qa runs send --config ./gua-qa.json --run <runId>
 ```
 
-Run の初回送信時には、その Run について同じ接続先・プロジェクト・Runner が送信を完了した成果物の ID だけを本文に含めます（最大32個）。未承認のファイルや送信待ちの成果物は含めません。`output: "cloud"` は実行直後に送信します。後から承認した成果物は既存の成果物送信経路で共有でき、確定済みの Run 本文は変わりません。
+The first submission includes up to 32 completed artifact IDs for this run, origin, project and runner. Pending or unreviewed files are excluded. With `output: "cloud"`, QA submits immediately. Uploading files later leaves the original run body unchanged.
 
-Run の転送に失敗した場合は `gua-qa runs retry --config ./gua-qa.json --run <runId>` で再送できます。元の Run ディレクトリと `stateDirectory/run-outbox/` を保持してください。テストは再実行せず、同じ登録先に同じ Run ID と初回の本文を送ります。送信済みの Run は再登録しません。この機能は送信用の記録を作成する本バージョン以降の Run が対象です。転送結果は `transfer.json` に記録し、テストの合否と終了コードは保持します。Cloud Job は割当が有効な間に一時的な通信失敗を最大2回再試行します。Cloud が受理する前に割当が終了した場合、後からその割当で新規登録することはできません。
+If transmission fails, keep the run directory and `stateDirectory/run-outbox/`. Use `gua-qa runs retry --config ./gua-qa.json --run <runId>` to resend the original ID and body to the same destination without rerunning tests. This requires an outbox record. QA skips submitted runs and records transfer status in `transfer.json` independently of test results. For Cloud jobs, QA retries transient failures up to twice while the assignment is active. Cloud cannot accept a new submission against an expired assignment.
 
-## Gua.Testing の UI テストを実行する
+## Run Gua.Testing UI tests
 
-VSTest 対応のテストプロジェクトで使っている Gua.Testing のテストを、ビルド済み DLL のまま QA から実行できます。Runner ホストには .NET SDK が必要です。プロファイルには `test.type` に `ui`、`test.assembly` に DLL の絶対パス、`output` に `local` または `cloud` を指定します。テストアダプターや依存 DLL は通常のテスト実行時と同じ配置にしてください。
+To run a prebuilt VSTest-compatible assembly, install the .NET SDK on the runner. Set `test.type` to `ui`, `test.assembly` to the absolute DLL path and `output` to `local` or `cloud`. Keep test adapters and dependencies alongside the assembly as you would for VSTest.
 
-テスト自身が UI を用意する場合は、`--ui-project` に単一のターゲットフレームワークを持つ `.csproj`、またはそのファイルが 1 つあるディレクトリを渡せます。CLI が Release ビルドの出力 DLL を使ってローカルで実行し、作業ディレクトリの `artifacts/gua-qa/runs/<runId>/` に結果を保存します。[ローカルでの実行例](#ローカルだけで試す)
+If the test creates its own UI, pass a single-target `.csproj` or a directory containing exactly one such file to `--ui-project`. QA builds in Release mode and saves local results under `artifacts/gua-qa/runs/<runId>/` in the working directory. See the [local sample](#try-it-locally).
 
-CLI はゲームの起動後、同じ Run の環境変数を渡して `dotnet vstest` を実行します。実ゲームを対象にする場合は、テスト側で対象ゲームの Gua コンテキストに接続します。UI のケース内訳を取得できた場合、`envelope.json` と Cloud 送信の `uiCases` に合格・失敗・スキップの全件数、先頭256件までの失敗名と取得できたファイル名・行番号を記録します。失敗名には TRX のテスト定義から取得したクラス名とメソッド名を使い、特定できない場合は「テスト名未取得」と表示します。テスト引数、フルパス、スタックトレース全文は含めません。外部 UI アダプターも `artifacts.json` に `ui-test-results` の TRX を1つ宣言すると同じ形式で集計されます。各テストの名前や失敗理由は Run ディレクトリの `ui.trx` に保存します。`envelope.json` には全体の合否と TRX の相対パス、サイズ、SHA-256 を記録します。失敗または中断したスイート、実行件数ゼロ、TRX が生成されなかった実行は失敗として扱います。
+After launching the game, QA runs `dotnet vstest` with the run's environment variables. Your test must connect to the game's Gua context. A failed or aborted suite, zero executed tests or a missing TRX fails the run.
 
-既存の UI・Visual プロファイルで Cloud 出力を有効にするには `gua-qa cloud enable --profile desktop --project <project> --runner-id <runnerId>` を実行します。接続設定がある場合は `gua-qa cloud enable --profile visual` のようにプロファイル名だけ指定できます。接続設定はファイル内の Cloud 出力プロファイルで共有します。設定ファイルは既定で作業ディレクトリの `gua-qa.json` です。`--config` で別のファイルを指定できます。
+- `ui.trx` contains individual names and failure details. `envelope.json` records the outcome, relative TRX path, size and SHA-256.
+- When available, `uiCases` in the envelope and Cloud submission includes totals for passed, failed and skipped tests plus the first 256 failures with available file names and line numbers. QA uses class and method names from TRX definitions or a placeholder when unknown. Arguments, absolute paths and full stack traces stay local.
+- External UI adapters can declare one `ui-test-results` TRX in `artifacts.json` to get the same summary.
 
-### UI テストの失敗行をリポジトリと対応付ける
+To enable Cloud output for an existing UI or Visual profile, run `gua-qa cloud enable --profile desktop --project <project> --runner-id <runnerId>`. Cloud profiles in a file share the connection, so subsequent profiles only need `gua-qa cloud enable --profile visual`. Use `--config` to override the default `gua-qa.json` in the working directory.
 
-`includeRepositoryPaths` の既定値は `false` です。未対応の Cloud は追加フィールドを含む Run を拒否します。
-送信先が `repositoryRelativePath` に対応していることを確認してから、対象プロファイルの
-`allowGitHubSource` と同じ階層に `"includeRepositoryPaths": true` を指定してください。
+### Link UI failures to repository lines
 
-有効にすると、Git ビルドに使ったコミットの通常ファイルと TRX の絶対パスを照合します。
-GitHub 自動実行ではジョブが指定したコミットが対象です。該当する場合のみ、ローカルの
-`envelope.json` と Cloud Run v2 の `uiCases.failures[].location` に次のように記録します。
+`includeRepositoryPaths` defaults to `false`. Current Gua Cloud supports `repositoryRelativePath`. Add `"includeRepositoryPaths": true` alongside `allowGitHubSource` in the profile. When a GitHub automation job and its run have matching commits, open the failing line at that commit from **Analysis logs → UI**. Check compatibility before enabling this field on older Cloud deployments.
+
+QA matches absolute paths in the TRX to regular files in the Git build commit. For GitHub automation, it uses the job's commit. A verified `uiCases.failures[].location` in `envelope.json` and Run v2 looks like this.
 
     { "file": "MenuTests.cs", "line": 42, "repositoryRelativePath": "tests/UI/MenuTests.cs" }
 
-パスの起点はチェックアウトのルートで、区切りは `/` です。別の場所でビルドした DLL、
-相対パスだけのフレーム、未追跡ファイルなど、対応を確認できない場合は従来のファイル名と
-行番号のみを送ります。位置情報を取得できなければ `location` 自体を省略します。
-後から設定を変更しても、作成済みの Run の送信・再送に含まれる位置情報は変わりません。
+Paths start at the checkout root and use `/` separators. If QA cannot verify a path (for example, an assembly built elsewhere, a relative stack frame or an untracked file), it sends just the file name and line number when available. Otherwise it omits `location`. Later configuration changes leave existing submissions and retries unchanged.
 
-## Cloud ジョブと iOS
+## Cloud jobs and iOS
 
-`gua-qa listen --config "$HOME/GuaQA/gua-qa.json"` は、チェックアウト外に配置した設定からプロファイルを読み込み、ジョブを待ち受けます。GitHub の自動ジョブを許可する Git プロファイルにだけ `allowGitHubSource: true` を設定します。手動ジョブは設定済みの SHA を使います。Ctrl+C で停止できます。
+Run `gua-qa listen --config "$HOME/GuaQA/gua-qa.json"` with a config outside the checkout. Set `allowGitHubSource: true` only on Git profiles that accept GitHub source overrides. Manual jobs without an override use the configured SHA. Press Ctrl+C to stop. In **Analysis logs**, check **Runner history** for progress and **UI** or **Visual** for results.
 
-iOS は macOS の Runner 上で、`deviceId` の代わりに `"ios": { "name": "iphone", "bundleId": "com.example.game", "mode": "launch" }` を指定します。`launch` は署名済みアプリを配置して起動します。`attach` は既存のランタイムに接続します。端末は同じ stateDirectory 内で管理します。登録情報には deviceId、endpoint、trustedIsolatedLan、expectedBuild、runtimeKeyReference を記入します。鍵の参照先には既存の macOS Keychain を使います。
+For iOS on a macOS runner, replace `deviceId` with `"ios": { "name": "iphone", "bundleId": "com.example.game", "mode": "launch" }`. Use `launch` to install and start a signed app or `attach` to connect to an existing runtime. Devices share the configured `stateDirectory`. Supply `deviceId`, `endpoint`, `trustedIsolatedLan`, `expectedBuild` and `runtimeKeyReference` in the device file. Reference an existing macOS Keychain entry.
 
 ```sh
 gua-qa device register --config gua-qa.json --name iphone --device runtime-device.json
 gua-qa device update --config gua-qa.json --name iphone --device runtime-device.json
 ```
 
-## CLI 終了コード
+## CLI exit codes
 
-| コード | 意味 |
+| Code | Meaning |
 | --- | --- |
-| 0 | 成功 |
-| 1 | ゲームまたはテストアダプターが非ゼロのコードで終了しました。テストの終了コードは result.json で確認できます。 |
-| 2 | コマンド、設定またはプロファイル指定が不正 |
-| 3 | 成果物の取得・照合、起動、端末、出力、Cloud 通信などの実行エラー |
-| 4 | 利用者による中断 |
-| 5 | プロファイルの制限時間超過 |
+| 0 | Success |
+| 1 | Game or test failure. Check `result.json` for the test exit code. |
+| 2 | Invalid command, configuration or profile |
+| 3 | Runtime error during retrieval, verification, launch, device access, reporting or Cloud communication |
+| 4 | User cancellation or `cloud-auth register` approval timeout |
+| 5 | Profile timeout |
 
-## ローカルレポート
+## Local reports
 
-テストが終了すると、CLI は `stateDirectory/runs/<runId>/` に従来の `result.json` と共通レポート `envelope.json` を保存します。共通レポートの `schemaVersion` は 1 です。テスト種別、プロファイル、端末 ID、対象 OS、ビルドの SHA-256、開始・終了時刻（UTC）、終了コードと合否を記録します。コミットが特定できる場合は `commitSha`、Cloud から割り当てられた場合は `jobId` と `attemptId` も記録します。
+When tests finish, QA saves `result.json` and `envelope.json` under `stateDirectory/runs/<runId>/`. The envelope uses `schemaVersion` 1 and records the test type, profile, device ID, target OS, build SHA-256, UTC start and finish times, exit code and outcome. It includes `commitSha` when known and `jobId` and `attemptId` for Cloud assignments.
 
-UI ツリー、Visual の比較画像、Playtest のトレースなどは、アダプターが `GUA_QA_OUTPUT` 内に保存します。共通レポートに参照を載せたい場合は、成果物を書き終えてから同じディレクトリに `artifacts.json` を作成します。内容は次の形式の配列です。`runId` には `GUA_QA_RUN_ID` の値を使い、`bytes` と `sha256` は実際のファイルから求めます。次の例は空のトレースファイルを表します。
+Adapters save UI trees, comparison images and Playtest traces under `GUA_QA_OUTPUT`. To reference files in the report, finish writing them, then create `artifacts.json` in that directory. Use `GUA_QA_RUN_ID` for `runId` and compute `bytes` and `sha256` from each file. This example describes an empty trace.
 
 ```json
 [{"runId":"0123456789abcdef0123456789abcdef","kind":"trace","path":"playtest/trace.jsonl","bytes":0,"sha256":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}]
 ```
 
-パスは出力ディレクトリを起点とし、区切りには `/` を使います。CLI は各ファイルのサイズと SHA-256 を照合します。リンクやディレクトリ外を指す参照、内容が一致しない参照はエラーになります。マニフェストを省略すると成果物参照は空になります。
+Use paths relative to the output directory with `/` separators. QA verifies size and SHA-256 and rejects links, paths outside the directory and mismatches. Omitting the manifest leaves the adapter artifact list empty.
 
-転送状態は `transfer.json` で確認できます。ローカル保存のみの場合は `LocalOnly`、Cloud 送信開始時は `Pending`、受理を確認した場合は `Submitted`、送信処理が失敗した場合は `Failed` です。UI・Visual の送信には Run v2 を使用します。成果物はローカルに保存され、送信状態が変わっても記録済みの合否は保持されます。
+Check `transfer.json` for `LocalOnly` (saved locally), `Pending` (submission started), `Submitted` (accepted) or `Failed` (transfer failed). UI and Visual use Run v2. Artifacts stay on disk and transfer status changes preserve the recorded test outcome.
 
-## 承認済みの成果物を Cloud に送る
+## Upload reviewed artifacts
 
-管理者がファイルの内容と送信先を確認した後、Run の `envelope.json` に記録された `runId`、成果物の `kind` と `sha256` を指定して送信します。設定の `cloud` に登録済みの接続先、プロジェクト、Runner ID が必要です。送信に成功すると Cloud の成果物 ID を表示します。
+Review the content and destination first. Use `runId`, artifact `kind` and `sha256` from `envelope.json`. Configure the registered origin, project and runner ID under `cloud`. The CLI prints the Cloud artifact ID on success.
 
 ```powershell
 gua-qa artifacts send --config ./gua-qa.json --run <runId> --kind report --reviewed-sha256 <sha256>
 gua-qa artifacts retry --config ./gua-qa.json
 ```
 
-- `report` は 4 KiB 以下の Cloud 用結果 JSON です。UTF-8 で `runId`、`status`、`reason`、`origin`、`postProcessingComplete` の順に記録します。値は Cloud の列挙値に従い、余分なフィールド、空白、改行、BOM は送信前に拒否します。
-- `log` は Gua のログの発生順とレベルを追うための JSON 配列です。Cloud スキーマ 11 以降で利用できます。各要素は `{"sequence":3,"level":"warn"}` の形式で、連番は正の整数で昇順、レベルは trace・debug・info・warn・error のいずれかです。1ファイルの上限は 1,024 件かつ 64 KiB です。本文や追加フィールドを含むファイルは送信前に拒否します。
-- `video` は 64 MiB 以下の非断片化 MP4 です。共有する映像・音声を再生し、字幕、メタデータ、映り込んだ認証情報や私有データを除いてから、確認したファイルのハッシュを指定してください。CLI はコンテナの構造を検査します。
-- `image` は Visual の実画像、期待画像、差分画像を対象とします。Cloud の画像対応版（スキーマ 10）が必要です。8 MiB 以下かつ 16,777,216 画素以下の 8 ビット PNG で、グレースケールまたは RGB（アルファ付きも可）を使用できます。テキスト等の追加チャンクとインターレースは受け付けません。画像を開いて写り込みを確認したら、`--kind image --reviewed-sha256 <確認した画像のSHA-256>` を指定します。送信時に表示された成果物 ID を使って、プロジェクトメンバーが非公開画像を取得できます。
-- `retry` は同じ接続先・プロジェクト・Runner に対して承認済みの未完了分を再送します。内容が変わったファイルは再送時の照合で拒否されます。応答を失った場合も同じ予約から再開します。再送する間は元の Run ディレクトリと成果物を保持してください。
+- `report` accepts up to 4 KiB of UTF-8 result JSON with `runId`, `status`, `reason`, `origin` and `postProcessingComplete` in that order. Use Cloud enum values. Extra fields, whitespace, newlines and BOMs are rejected.
+- `log` (Cloud schema 11+) accepts a JSON array of up to 1,024 entries and 64 KiB. Use entries such as `{"sequence":3,"level":"warn"}` with increasing positive sequence numbers and levels `trace`, `debug`, `info`, `warn` or `error`. QA rejects message text and extra fields.
+- `video` accepts non-fragmented MP4 files up to 64 MiB. Review the video and audio, remove subtitles, metadata, visible credentials and private data, then supply the reviewed file's hash. QA checks the container structure.
+- `image` (Cloud schema 10+) accepts actual, expected and diff images. Use non-interlaced 8-bit grayscale or RGB PNGs with optional alpha, up to 8 MiB and 16,777,216 pixels. Extra chunks such as text are rejected. Open each image to check for sensitive content before using `--kind image --reviewed-sha256 <digest>`. Project members can retrieve the private image using its artifact ID.
+- `artifacts retry` resumes incomplete approved transfers to the same origin, project and runner. It rejects changed files and reuses the reservation after a lost response. Keep the original run directory and files until transfer completes.
 
-成果物の送信記録は `stateDirectory/artifact-outbox/` に保存します。Run の合否やサマリーの転送状態は個別の添付送信とは独立しています。元のログ本文はローカルに保持されます。
+QA stores transfer records in `stateDirectory/artifact-outbox/`. Attachment transfers are independent of the test outcome and run submission status. Original log messages remain local.
 
-.NET アダプターでは、次のように共有用ファイルを作成できます。書き込み後に `kind: "log"`、相対パス、サイズ、SHA-256 を Run の `artifacts.json` に登録します。管理者が共有用ファイルを確認し、`artifacts send` に `--kind log` とそのハッシュを指定すると送信されます。
+In a .NET adapter, create a shareable log as shown below. Add its relative path, size, SHA-256 and `kind: "log"` to `artifacts.json`. After review, upload it with `artifacts send --kind log` and the reviewed hash.
 
 ```csharp
 using var logs = System.Text.Json.JsonDocument.Parse(context.GetLogsJson());
@@ -173,9 +174,9 @@ var bytes = Gua.Cloud.Client.ShareableLog.FromGuaLogs(logs.RootElement);
 await File.WriteAllBytesAsync(Path.Combine(outputDirectory, "shareable-log.json"), bytes);
 ```
 
-## Visual テストの基準画像をローカルで管理する
+## Manage Visual baselines locally
 
-`type: "visual"` のテストには、基準画像を選ぶための `baseline` を指定できます。`name` は比較する画面、`environment` は OS やレンダラーなどの組み合わせ、`width` と `height` はピクセル数です。この4項目が一致する画像のうち、最後に承認した版を使います。特定の承認済み版に固定する場合は、同じオブジェクトに `sha256` を指定してください。
+A `"type": "visual"` test can specify a `baseline`. QA selects the latest approval matching the screen `name`, `environment` (such as OS and renderer), pixel `width` and `height`. Add `sha256` to pin a particular approval.
 
 ```json
 {
@@ -185,9 +186,9 @@ await File.WriteAllBytesAsync(Path.Combine(outputDirectory, "shareable-log.json"
 }
 ```
 
-1. プロファイルを準備し、`gua-qa run --config ./gua-qa.json --profile desktop` で実行します。基準画像が欠けている場合もアダプターを起動して比較用の画像を採取し、Run を失敗として記録します。
-2. 出力された `actual.png` を開き、期待する画面と寸法であることを確認します。次のコマンドで、その画像をプロファイルのキーに対して承認します。CLI は指定した SHA-256 と PNG ヘッダーの寸法を照合します。
-3. 同じプロファイルを再実行します。承認した画像は `stateDirectory/baselines/` に版ごとに保存されます。各 Run は専用のコピーを使い、共通レポートの `approved-baseline` に使用した版の SHA-256 が残ります。
+1. Prepare a profile and run `gua-qa run --config ./gua-qa.json --profile desktop`. If the baseline is missing, QA still starts the adapter to capture the image and marks the run as failed.
+2. Open `actual.png` and check the screen and dimensions. Use the commands below with the reviewed file's path. QA checks the supplied digest and PNG header dimensions.
+3. Run the profile again. QA stores approved versions under `stateDirectory/baselines/` and copies the selected image into each run. The `approved-baseline` artifact records its SHA-256.
 
 ```powershell
 $png = './actual.png'
@@ -195,13 +196,13 @@ $sha = (Get-FileHash -Algorithm SHA256 -LiteralPath $png).Hash
 gua-qa baseline approve --config ./gua-qa.json --profile desktop --png $png --reviewed-sha256 $sha
 ```
 
-アダプターでは `GUA_QA_BASELINE_DIRECTORY` を `ScreenshotOptions.BaselineDirectory`、`GUA_QA_BASELINE_VARIANT` を `BaselineVariant`、`GUA_QA_BASELINE_NAME` を比較名として `GuaVisualAssertions.ExpectScreenshotAsync` に渡します。通常の比較では `UpdateBaselines` は既定値の false を使います。
+Pass `GUA_QA_BASELINE_DIRECTORY` as `ScreenshotOptions.BaselineDirectory`, `GUA_QA_BASELINE_VARIANT` as `BaselineVariant` and `GUA_QA_BASELINE_NAME` as the comparison name to `GuaVisualAssertions.ExpectScreenshotAsync`. Keep `UpdateBaselines` at its default of `false` during comparisons.
 
-### 1回のゲーム起動で複数の画面を比較する
+### Compare multiple screens in one game session
 
-[SettingsVisual](../examples/SettingsVisual/Program.cs) は、同じゲームプロセスと接続を使ってタイトル、設定、ポーズを順に比較します。各場面の操作と待機条件はアダプターに書きます。設定画面ではフェードが完了して見出しが表示されるのを待ち、各場面に到達した時点より新しいフレームを撮影します。
+[SettingsVisual](../examples/SettingsVisual/Program.cs) compares the title, settings and pause screens using one game process and connection. The adapter handles input and waits. For example, it waits for the settings fade to finish and the heading to appear. Each capture uses a frame newer than the one at arrival.
 
-プロファイルの `test.scenario` で共通の環境、解像度、順序付きのチェックポイントを宣言します。各 ID は同じシナリオ内で一意です。個別に承認版を固定する場合は該当項目に `sha256` を追加します。単画面アダプターの `test.baseline` は従来どおり使用できます。同一プロファイルでの併用はできません。
+Define a shared environment, resolution and ordered checkpoints under `test.scenario`. IDs must be unique within the scenario. Add `sha256` to an individual checkpoint to pin its baseline. Choose either `test.scenario` or the single-screen `test.baseline` per profile.
 
 ```json
 {
@@ -212,7 +213,7 @@ gua-qa baseline approve --config ./gua-qa.json --profile desktop --png $png --re
 }
 ```
 
-.NET 10 SDK、PowerShell 7、デスクトップ描画が可能な Godot 4.7 と [Gua 1.5.0 の Godot アドオン](https://github.com/gua-project/gua/releases/tag/gua-v1.5.0) を用意してください。`gua-godot-addon-v1.5.0.zip` を展開し、次の例のパスを手元のものに置き換えます。Windows では Godot 本体の exe を指定します（`_console.exe` は別プロセスを起動するため使えません）。
+Install the .NET 10 SDK, PowerShell 7, Godot 4.7 with desktop rendering and the [Gua 1.5.0 Godot add-on](https://github.com/gua-project/gua/releases/tag/gua-v1.5.0). Extract `gua-godot-addon-v1.5.0.zip` and adjust the paths below. On Windows use the main Godot executable because `_console.exe` launches a separate process.
 
 ```powershell
 dotnet build Gua.QA.slnx -c Release
@@ -220,43 +221,46 @@ $config = ./examples/SettingsVisual/New-Profile.ps1 -Directory ./settings-demo -
 gua-qa run --config $config --profile desktop
 ```
 
-初回の終了コードは 1 です。表示された `result.json` と同じディレクトリの `envelope.json` に、3件の `visualCheckpoints` が順番に残ります。それぞれの理由が `baseline_missing` であることを確認し、次の手順で画像を1件ずつ承認します。
+The first run exits with 1. Open `envelope.json` next to the printed `result.json` path. Check that all three ordered `visualCheckpoints` report `baseline_missing`. Review and approve each image individually.
 
 ```powershell
-$run = Get-Content -Raw '<この Run の envelope.json のパス>' | ConvertFrom-Json
+$run = Get-Content -Raw '<path-to-envelope.json>' | ConvertFrom-Json
 $run.visualCheckpoints | Select-Object id,status,reason,differentPixels
-# 各チェックポイントの artifacts にある actual.png を開いて内容を確認する。
-# 対象の ID と確認した画像の SHA-256 を指定し、3件分繰り返す。
-gua-qa baseline approve --config $config --profile desktop --run $run.runId --checkpoint settings-open --reviewed-sha256 <sha256>
+# Open each checkpoint's actual.png listed in its artifacts.
+# Repeat the next two lines for each reviewed path and matching ID.
+$sha = (Get-FileHash -Algorithm SHA256 -LiteralPath '<path-to-reviewed-actual.png>').Hash
+gua-qa baseline approve --config $config --profile desktop --run $run.runId --checkpoint settings-open --reviewed-sha256 $sha
 gua-qa run --config $config --profile desktop
 ```
 
-3件とも承認すると同じ環境での再実行は成功します。設定ファイルの `gameArguments` の末尾に `"--changed"` を追加して再実行すると、設定画面だけに画素差分が生じます。内訳は `matched / pixel_difference / matched` で、Run 全体は失敗します。各項目から実画像・差分画像などの成果物、使用した基準画像の SHA-256 を確認できます。状態に到達できなかった場合はその項目が `unreachable`、以降は `not_run` です。撮影中のエラーは `capture_failed` として区別します。
+After all three approvals, the same environment should pass. Append `"--changed"` to `gameArguments` and rerun. Only settings should differ. The sequence `matched / pixel_difference / matched` fails the run. Each checkpoint references its images and baseline SHA-256 when available. Failure to reach a screen gives `unreachable`, a capture error gives `capture_failed`, and remaining checkpoints are `not_run`.
 
-**アダプター契約**　CLI は `GUA_QA_VISUAL_PLAN` に JSON ファイルの絶対パスを渡します。配列の各要素は `id`、比較名 `name`、`variant`、準備できた基準画像の `sha256`（欠損時は null）を持ちます。比較には共通の `GUA_QA_BASELINE_DIRECTORY` を使います。各チェックポイントの比較 JSON と画像を `visual/check-<id>/` 以下に保存し、通常の `artifacts.json` に宣言します。比較 JSON の kind は `comparison`、画像は `image` です。到達・撮影失敗の詳細は同ディレクトリ直下の `unreachable.txt` または `capture_failed.txt` として登録します。欠損・画素差分・寸法不一致の後は比較を続け、到達・撮影失敗の後は打ち切ります。
+**Adapter contract**
 
-Cloud 出力では従来の Run 全体の合否を送ります。画像は内容を確認してから `artifacts send` で明示的に送ります。画面別内訳と画像用途の Cloud 表示は [Cloud #61](https://github.com/gua-project/gua-cloud/issues/61) で対応します。チェックポイント用の承認記録を取り込む場合は従来の `baseline import` コマンドの末尾に `--checkpoint <id>` を追加してください。
+`GUA_QA_VISUAL_PLAN` points to an absolute JSON file path. Each array entry contains `id`, comparison `name`, `variant` and baseline `sha256` (null if missing). Use the shared `GUA_QA_BASELINE_DIRECTORY`. Write each comparison JSON and images under `visual/check-<id>/` and declare them in `artifacts.json` as `comparison` and `image` respectively. Register failure details as `unreachable.txt` or `capture_failed.txt` directly under that checkpoint directory. Continue after missing baselines, pixel differences or dimension mismatches. Stop after navigation or capture failures.
 
-実機検証は `python scripts/test-settings-visual.py --godot <Godot本体> --addon <addons/gua>` で実行できます。ポート 18765 が使用中なら `--port`、プロファイル生成時は `-Port` で変更できます。
+Cloud output includes `visualCheckpoints` in Run v2. Open **Analysis logs → Visual** for per-screen results and shared images. Upload reviewed images with `artifacts send`. To associate an image with a checkpoint and role (`actual`, `expected` or `diff`) on an existing run, separately call the [Cloud image association API](https://github.com/gua-project/gua-cloud/blob/main/docs/external-runs.md).
 
-### Cloud でレビューした基準画像を取り込む
+Run the integration test with `python scripts/test-settings-visual.py --godot <godot-executable> --addon <addons/gua>`. If port 18765 is busy, use `--port` for the test or `-Port` when generating the profile.
 
-1. Visual テストの `actual.png` を確認し、`gua-qa artifacts send` の `--kind image` と `--reviewed-sha256` を指定して送信します。出力された成果物 ID を控えます。
-2. Gua Cloud に管理者または開発者としてログインし、対象プロジェクトの「基準画像のレビュー」に成果物 ID を入力します。表示された画像と寸法を確認し、プロファイルの `baseline.name` と `baseline.environment` を入力して承認します。
-3. 同じ会員画面から承認記録を `approval.json`、画像を `baseline.png` として保存します。次のコマンドで、同じ Cloud プロジェクトを設定した Runner に取り込みます。
+### Import a baseline reviewed in Cloud
+
+1. Inspect `actual.png`. To attach it, [upload the image before publishing the local run](#review-artifacts-before-publishing-a-run). For an existing run, use the association API above as needed.
+2. As an admin or developer, open the run in **Analysis logs → Visual**. Select **Review and approve this image as a baseline** on the actual image. Check the image, dimensions, source commit and baseline branch. Approve with the profile's baseline name (checkpoint ID for scenarios) and environment.
+3. Select **Download current approval record** to save the QA record as `approval.json`. Save the image as `baseline.png`. On a runner configured for the same Cloud project, run the following commands. For scenarios, append `--checkpoint <id>` to `baseline import`.
 
 ```powershell
 gua-qa baseline import --config ./gua-qa.json --profile desktop --png ./baseline.png --approval ./approval.json
 gua-qa run --config ./gua-qa.json --profile desktop
 ```
 
-CLI は承認記録のプロジェクト・基準画像名・環境名・寸法を設定と照合し、さらに PNG の寸法と SHA-256 を検証してローカルキャッシュに保存します。承認記録の取得元は操作者が確認してください。取り込み後の比較はオフラインでも実行できます。Cloud で差し替えた基準画像を使うには、新しい承認を取り込みます。プロファイルで `sha256` を固定している場合、その指定が優先されます。
+Verify the source of the approval record yourself. QA checks the project, branch, name, environment and dimensions against the configuration, then verifies the PNG dimensions and SHA-256 before caching it. Comparisons can run offline after import. Import a new approval when replacing the baseline in Cloud. A configured `sha256` pin takes precedence for manual runs.
 
-### PR のマージ先に対応する Visual 基準画像
+### Use the pull request target branch for Visual baselines
 
-PR 実行では Cloud がマージ先を指定します。たとえば同じプロファイル・画面でも、`main` 向け PR は `main`、`release/1.x` 向け PR は `release/1.x` の承認済み画像と比較します。テスト対象の `source.ref` と `source.commitSha` はそのままビルドに使います。Runner はマージ先や元コミットをこれらの値から推測しません。
+Cloud specifies the target branch for PR jobs. A PR into `main` uses approvals for `main`, while a PR into `release/1.x` uses approvals for `release/1.x`. QA builds `source.ref` and `source.commitSha` as supplied. It takes the baseline branch and source commit from the assignment and approval data.
 
-手動実行で同じ比較を行うには、プロファイルの `test.scenario` に次の値を設定します。
+For a manual comparison, set `test.scenario` as follows.
 
 ```json
 {
@@ -268,23 +272,23 @@ PR 実行では Cloud がマージ先を指定します。たとえば同じプ�
 }
 ```
 
-リリース用プロファイルでは `"baselineBranch": "release/1.x"` に変更します。単画面の `test.baseline` にも同じフィールドを指定できます。指定を省略した既存プロファイルは従来のローカルキャッシュと承認コマンドを使います。手動実行は指定ブランチでローカル承認・取り込み済みの版を優先し、固定したい場合は従来どおり `sha256` を指定します。ブランチを指定し、該当版がローカルになく、Cloud 接続を設定している場合は承認記録と PNG を問い合わせます。
+Use `"baselineBranch": "release/1.x"` for a release profile. Single-screen `test.baseline` supports the same field. Omit it to keep using the unscoped local cache and approval commands. Manual runs prefer locally approved or imported versions for the specified branch. Use `sha256` to pin a version. If the branch-specific version is missing locally and Cloud is configured, QA requests the approval record and PNG.
 
-基準がなくてもテストは画面を撮影します。`envelope.json` の `visualCheckpoints[]` で対象ブランチと `baselineFailure` を確認してください。
+QA still captures screens when a baseline is missing. Check the branch and `baselineFailure` under `visualCheckpoints[]` in `envelope.json`.
 
-| baselineFailure | 対応 |
+| baselineFailure | Action |
 | --- | --- |
-| `unapproved` | このブランチ・画面・環境・解像度の承認がありません。保存された `actual.png` をレビューし、対象ブランチに承認してから新しいジョブを開始します。 |
-| `fetch_failed` | 固定版を取得できません。接続先、資格情報、固定版の保管状況を確認します。 |
-| `verification_failed` | 承認記録または画像の検証に失敗しました。ブランチ、成果物 ID、元コミット、寸法、ダイジェストを確認します。 |
+| `unapproved` | No eligible approval for this branch, screen, environment and resolution. Review `actual.png`, approve it for the target branch and start a new job. |
+| `fetch_failed` | Check the connection, credentials and availability of the pinned version. |
+| `verification_failed` | Check the approval record and image against the branch, artifact ID, source commit, dimensions and digest. |
 
-別ブランチやブランチ未指定の画像には切り替えません。比較できた場合は `baselineSha256`、`baselineBranch`、承認記録に含まれる `baselineSourceCommitSha` を記録します。ローカル PNG を直接承認した場合、元コミットは不明です。Cloud に送るのは判定とこれらのメタデータです。実画像やローカルパスは自動送信しません。
+QA never falls back to another branch or an unscoped image. When available, it records `baselineSha256`, `baselineBranch` and the approval's `baselineSourceCommitSha`. A directly approved local PNG has no known source commit. QA submits the verdict and metadata while keeping actual images and local paths private by default.
 
-#### Runner と Cloud の固定版取得契約
+#### How runners retrieve pinned versions
 
-以下は [Cloud #62](https://github.com/gua-project/gua-cloud/issues/62) に必要な契約です。対応する Cloud の配備前は、ブランチ指定の自動取得・Run 登録は使用できません。
+Gua Cloud supports [branch-specific approvals and pinned retrieval](https://github.com/gua-project/gua-cloud/blob/main/docs/artifacts.md).
 
-* claim の `baselineBranch` が比較先を示し、`baselines` がそのジョブの開始時点で解決した版を保持します。配列の各要素は `name, environment, width, height, artifact, sha256, sourceCommitSha` を持ちます。たとえば `baselineBranch` が `release/1.x` で要素に `settings-open` がなければ、その画面は未承認です。Cloud は再試行にも同じ固定リストを返します。
-* Runner は `baselines:read` トークンで `GET /api/v1/projects/{project}/runner/baselines/{name}/{environment}/{width}/{height}` を呼びます。クエリには URL エンコードした `baselineBranch` と、固定版なら `artifact` と `sha256` を含めます。手動で SHA-256 のみ指定した場合はその版の承認を要求します。
-* 応答は既存の承認 JSON に `baselineBranch` と `sourceCommitSha` を追加した形式です。Runner はその記録の成果物 ID とダイジェストを指定し、同じ GET に `format=png` を追加して画像を取得します。固定版の取得が 404 でも現在の承認を引き直しません。
-* チェックポイントの Cloud 送信には Run v2 を使用します。#62 では `visualCheckpoints[]` に任意の `baselineBranch`、`baselineSourceCommitSha`、`baselineFailure` を追加する必要があります。撮影・比較の `reason` は既存の値を維持します。
+* Cloud fixes `baselineBranch` and `baselines` at the first PR job claim. Entries contain `name, environment, width, height, artifact, sha256, sourceCommitSha`. Only approvals with a verifiable 40-character source commit qualify. Missing screens count as unapproved. Retries use the same list.
+* The runner uses a `baselines:read` token for `GET /api/v1/projects/{project}/runner/baselines/{name}/{environment}/{width}/{height}`. Pass URL-encoded `baselineBranch` and, for a pinned assignment, `artifact` and `sha256`. A manual request can specify just the digest alongside the branch.
+* The approval JSON includes `baselineBranch` and `sourceCommitSha`. To fetch the image, send the same GET with the approval's artifact ID and digest plus `format=png`. A 404 for a pinned version stops retrieval without switching to the current approval.
+* QA sends `reason` and available `baselineBranch`, `baselineSha256` and `baselineSourceCommit` in Run v2 `visualCheckpoints[]`. The local `baselineSourceCommitSha` becomes `baselineSourceCommit` on submission. Look up `baselineFailure` in the local `envelope.json`.
