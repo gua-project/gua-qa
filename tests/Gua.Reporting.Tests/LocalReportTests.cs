@@ -81,5 +81,60 @@ public sealed class LocalReportTests : IDisposable
         finally { Directory.Delete(link); }
     }
 
+    [Theory]
+    [InlineData("valid")]
+    [InlineData("tamper")]
+    [InlineData("size")]
+    [InlineData("other-run")]
+    [InlineData("escape")]
+    [InlineData("missing")]
+    [InlineData("duplicate")]
+    [InlineData("swapped")]
+    public async Task PlaytestManifestBindsFourDocumentsWithoutReplacingResult(string change)
+    {
+        var report = new LocalReport(root.FullName, "run1");
+        string FilePath(string name) => Path.Combine(report.DirectoryPath, name);
+        List<ArtifactReference> refs = [];
+        foreach (var name in new[] { "run", "primary", "completion", "result" })
+        {
+            var path = name + ".json";
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(new { runId = "run1", name });
+            File.WriteAllBytes(FilePath(path), bytes);
+            refs.Add(new("run1", "playtest-" + name, path, bytes.Length, Convert.ToHexStringLower(SHA256.HashData(bytes))));
+        }
+        var result = File.ReadAllBytes(FilePath("result.json"));
+        switch (change)
+        {
+            case "tamper":
+                var bytes = File.ReadAllBytes(FilePath("primary.json"));
+                bytes[0] ^= 1;
+                File.WriteAllBytes(FilePath("primary.json"), bytes);
+                break;
+            case "size": refs[0] = refs[0] with { Bytes = 0 }; break;
+            case "other-run": refs[0] = refs[0] with { RunId = "other" }; break;
+            case "escape": refs[0] = refs[0] with { Path = "../run.json" }; break;
+            case "missing": refs.RemoveAt(0); break;
+            case "duplicate": refs[0] = refs[1]; break;
+            case "swapped": refs[0] = refs[0] with { Kind = refs[1].Kind }; break;
+        }
+        File.WriteAllBytes(FilePath("artifacts.json"), JsonSerializer.SerializeToUtf8Bytes(refs, JsonSerializerOptions.Web));
+        var envelope = Envelope() with { TestType = "playtest" };
+        if (change == "valid")
+        {
+            await report.SavePlaytestAsync(envelope);
+            await report.SaveTransferAsync(TransferStatus.Failed);
+            using var saved = JsonDocument.Parse(File.ReadAllBytes(FilePath("envelope.json")));
+            Assert.Equal(4, saved.RootElement.GetProperty("artifacts").GetArrayLength());
+            Assert.Equal("passed", saved.RootElement.GetProperty("status").GetString());
+            await Assert.ThrowsAsync<IOException>(() => report.SavePlaytestAsync(envelope));
+        }
+        else
+        {
+            await Assert.ThrowsAsync<InvalidDataException>(() => report.SavePlaytestAsync(envelope));
+            Assert.False(File.Exists(FilePath("envelope.json")));
+        }
+        Assert.Equal(result, File.ReadAllBytes(FilePath("result.json")));
+    }
+
     public void Dispose() => root.Delete(true);
 }

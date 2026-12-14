@@ -67,6 +67,20 @@ jobs:
         run: |
           ./scripts/Publish-Phase1Packages.ps1 -Packages release -Version $env:QA_VERSION
 
+  verify-reporting:
+    needs: [version, publish]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Restore and run the Reporting consumer from NuGet.org
+        shell: pwsh
+        env:
+          QA_VERSION: ${{ needs.version.outputs.version }}
+        run: ./scripts/Test-ReportingPackages.ps1 -Version $env:QA_VERSION
+
   cli-distribution:
     needs: version
     if: ${{ !contains(needs.version.outputs.version, '-') }}

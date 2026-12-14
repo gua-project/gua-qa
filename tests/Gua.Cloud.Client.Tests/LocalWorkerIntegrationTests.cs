@@ -1,3 +1,4 @@
+using Gua.Reporting.Cloud;
 // The optional local Worker fixture provisions a disposable project and job. This test consumes only that job.
 using System.Net.Security;
 using System.Security.Cryptography;
@@ -131,12 +132,12 @@ public sealed class LocalWorkerIntegrationTests
                     var id = await outbox.SendReviewedAsync(manualId, "image", imageSha);
                     await File.WriteAllTextAsync(Path.Combine(Path.GetDirectoryName(path)!, "approved-id.txt"), id);
                     await Assert.ThrowsAsync<HttpRequestException>(() =>
-                        new QaRunOutbox(root.FullName).SendAsync(manualId, reports, false, default));
+                        new RunOutbox(root.FullName).SendQaAsync(manualId, reports, false, default));
                 }
                 async Task<string?> Transfer() => JsonSerializer.Deserialize<JsonElement>(
                     await File.ReadAllBytesAsync(Path.Combine(local.DirectoryPath, "transfer.json"))).GetProperty("status").GetString();
                 Assert.Equal("Failed", await Transfer());
-                await new QaRunOutbox(root.FullName).SendAsync(manualId, reports, true, default);
+                await new RunOutbox(root.FullName).SendQaAsync(manualId, reports, true, default);
                 Assert.Equal("Submitted", await Transfer());
                 Assert.Equal(primary, await File.ReadAllBytesAsync(primaryPath));
                 var qaWorker = new CloudJobWorker(jobs, Path.Combine(root.FullName, "jobs"), [Bind(true)]);

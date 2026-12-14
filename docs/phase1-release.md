@@ -1,6 +1,6 @@
 # Phase 1 の先行リリース
 
-[QA #10](https://github.com/gua-project/gua-qa/issues/10) の対象は `0.1.0-alpha.1` のライブラリ7件と CLI ツール1件です。対象パッケージは[公開順リスト](../scripts/phase1-packages.txt)で管理しています。[Playtest #90](https://github.com/gua-project/gua-playtest/issues/90) は Execution 系、[#91](https://github.com/gua-project/gua-playtest/issues/91) は Cloud 系の参照を切り替えます。Reporting の2パッケージは後続フェーズで扱います。
+[QA #10](https://github.com/gua-project/gua-qa/issues/10) の対象は `0.1.0-alpha.1` のライブラリ7件と CLI ツール1件です。対象パッケージは[公開順リスト](../scripts/phase1-packages.txt)で管理しています。[Playtest #90](https://github.com/gua-project/gua-playtest/issues/90) は Execution 系、[#91](https://github.com/gua-project/gua-playtest/issues/91) は Cloud 系の参照を切り替えます。[#57](https://github.com/gua-project/gua-qa/issues/57) で [Reporting の2パッケージ](reporting.md) を追加し、現在の公開対象はライブラリ9件と CLI 1件です。
 
 ## パッケージを使った検証
 
@@ -9,7 +9,7 @@ dotnet pack Gua.QA.slnx -c Release -o artifacts
 ./scripts/Test-Phase1Packages.ps1 -Packages artifacts -Version 0.1.0-alpha.1
 ```
 
-テストは毎回、空のキャッシュと8件だけの一時フィードを作成します。Playtest 側を想定したコンソールプロジェクトがパッケージ参照で復元できること、推移依存を含む7件の ID と版、ローカルプロセスの起動・終了・端末予約の解放を確認します。同じフィードから CLI をインストールし、アダプターの失敗、タイムアウト後の解放、成果物ハッシュ不一致も検証します。Windows、macOS、Ubuntu の CI で実行します。
+テストは毎回、空のキャッシュと10件だけの一時フィードを作成します。Playtest 側を想定したコンソールプロジェクトがパッケージ参照で復元できること、推移依存を含む9件の ID と版、ローカルプロセスの起動・終了・端末予約の解放を確認します。同じフィードから CLI をインストールし、アダプターの失敗、タイムアウト後の解放、成果物ハッシュ不一致も検証します。Windows、macOS、Ubuntu の CI で実行します。
 
 Playtest main（a004200e）の一時コピーでも CLI に4件の直接参照を追加し、推移依存を含む QA パッケージ7件を復元しました。各パッケージの SHA-512 がローカルで作成した nupkg と一致し、Release ビルドは警告・エラーともに0件でした。Playtest 側の呼び出し元の変更は #90・#91 で行います。
 
@@ -41,7 +41,7 @@ node scripts/test-local-worker.mjs ../gua-cloud 'C:/Program Files/Git/usr/bin/op
 ## nuget.org への公開
 
 1. nuget.org のパッケージ所有者が Trusted Publishing に、owner `gua-project`、repository `gua-qa`、workflow `nuget-publish.yml`、environment `release` のポリシーを設定します。GitHub のリポジトリ変数または release 環境変数 `NUGET_USER` に、このポリシーに対応する nuget.org のプロフィール名を設定します。[NuGet の設定手順](https://learn.microsoft.com/en-us/nuget/nuget-org/trusted-publishing)
-2. 公開するコミットを main にマージし、そのコミットに `gua-qa-vX.Y.Z` 形式のタグを付けて push します。先行版には `gua-qa-v0.1.0-alpha.1` のように接尾辞を付けます。タグから接頭辞を除いた値が8件すべてのパッケージバージョンになります。
+2. 公開するコミットを main にマージし、そのコミットに `gua-qa-vX.Y.Z` 形式のタグを付けて push します。先行版には `gua-qa-v0.1.0-alpha.1` のように接尾辞を付けます。タグから接頭辞を除いた値が10件すべてのパッケージバージョンになります。
 
    ```sh
    git switch main
@@ -50,8 +50,8 @@ node scripts/test-local-worker.mjs ../gua-cloud 'C:/Program Files/Git/usr/bin/op
    git push origin gua-qa-v0.1.0-alpha.1
    ```
 
-3. ワークフローはタグのコミットを Windows・macOS・Ubuntu でビルドし、テストとパッケージからのインストールを検証します。すべて成功すると Ubuntu で作った対象8件を依存順に公開します。公開途中で停止した場合は、同じワークフローの失敗したジョブを再実行してください。すでに公開された版のマニフェストと内容が異なる場合は停止します。
-4. ワークフローの成功と公開版の取得を確認したら、Playtest の参照をこの版に固定できます。QA #10 に公開結果と対象バージョンを記録してください。
+3. ワークフローはタグのコミットを Windows・macOS・Ubuntu でビルドし、テストとパッケージからのインストールを検証します。すべて成功すると Ubuntu で作った対象10件を依存順に公開します。公開途中で停止した場合は、同じワークフローの失敗したジョブを再実行してください。すでに公開された版のマニフェストと内容が異なる場合は停止します。
+4. ワークフローの成功と公開版の取得を確認したら、Playtest の参照をこの版に固定できます。`verify-reporting` の結果、公開版、[利用例](reporting.md) を [Playtest #92](https://github.com/gua-project/gua-playtest/issues/92) に記録してください。
 
 ### iPhone 16 での追加確認（2026-12-04）
 

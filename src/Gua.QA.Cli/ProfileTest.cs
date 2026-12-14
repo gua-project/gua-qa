@@ -1,3 +1,4 @@
+using Gua.Reporting.Cloud;
 using System.Diagnostics;
 using System.Text.RegularExpressions;
 using System.Text.Json;
@@ -67,9 +68,9 @@ internal sealed class ProfileTest(Settings settings, string profileId, Profile p
                 Console.WriteLine($"{point.Id}: {point.Status} ({point.Reason})");
         Console.WriteLine(Path.Combine(directory, "result.json"));
         var qa = profile.Test.Type is "ui" or "visual";
-        var outbox = new QaRunOutbox(settings.StateDirectory);
+        var outbox = new RunOutbox(settings.StateDirectory);
         if (qa && (profile.Output == "cloud" || !cloudAssignment))
-            outbox.Prepare(QaRunV2(envelope), profile.Output == "cloud" ? reporter!.RegistrationKey : null);
+            outbox.PrepareQa(QaRunV2(envelope), profile.Output == "cloud" ? reporter!.RegistrationKey : null);
         if (profile.Output == "local")
         {
             await report.SaveTransferAsync(TransferStatus.LocalOnly, token);
@@ -80,7 +81,7 @@ internal sealed class ProfileTest(Settings settings, string profileId, Profile p
         {
             try
             {
-                await outbox.SendAsync(attempt.RunId, reporter!, false, token, retryLiveJob: cloudAssignment);
+                await outbox.SendQaAsync(attempt.RunId, reporter!, false, token, retryLiveJob: cloudAssignment);
                 return new(exit, attempt.RunId);
             }
             catch (Exception e) when (!token.IsCancellationRequested && e is (HttpRequestException or IOException or

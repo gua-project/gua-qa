@@ -66,6 +66,23 @@ public sealed class LocalReport
         await WriteAsync("envelope.json", envelope, false, token);
     }
 
+    // Bind the four published documents to their roles without interpreting Playtest verdicts.
+    public async Task SavePlaytestAsync(ReportEnvelope envelope, CancellationToken token = default)
+    {
+        if (envelope.TestType != "playtest" || envelope.Artifacts.Count != 0)
+            throw new InvalidDataException("Expected a Playtest envelope without preselected artifacts.");
+        var references = await ReadAdapterArtifactsAsync(token);
+        var expected = new[] { "run", "primary", "completion", "result" }
+            .ToDictionary(name => "playtest-" + name, name => name + ".json", StringComparer.Ordinal);
+        foreach (var reference in references)
+        {
+            if (reference is null || !expected.Remove(reference.Kind, out var path) || reference.Path != path)
+                throw new InvalidDataException("Unexpected Playtest artifact.");
+        }
+        if (expected.Count != 0) throw new InvalidDataException("Incomplete Playtest manifest.");
+        await SaveAsync(envelope with { Artifacts = references }, token);
+    }
+
     public FileStream OpenArtifact(string relativePath)
     {
         RejectLink(DirectoryPath);

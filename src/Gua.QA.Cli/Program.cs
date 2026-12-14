@@ -123,7 +123,7 @@ internal static class Program
             if (runTransfer)
             {
                 using var client = Connect(config.Cloud!, RunnerPermissions.SubmitRuns);
-                await new QaRunOutbox(config.StateDirectory).SendAsync(args[5], client, args[1] == "retry", stop.Token);
+                await new RunOutbox(config.StateDirectory).SendQaAsync(args[5], client, args[1] == "retry", stop.Token);
                 Console.WriteLine(args[5]);
                 return 0;
             }

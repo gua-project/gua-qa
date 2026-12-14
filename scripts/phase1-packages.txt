@@ -1,5 +1,7 @@
 Gua.Execution
 Gua.Cloud.Client
+Gua.Reporting
+Gua.Reporting.Cloud
 Gua.Execution.Godot
 Gua.Execution.Unity
 Gua.Execution.Custom
