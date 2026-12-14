@@ -8,6 +8,7 @@
     <Phase1Version Condition="'$(Phase1Version)' == ''">0.1.0-alpha.1</Phase1Version>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="Gua.Reporting.Cloud" Version="[$(Phase1Version)]" />
     <PackageReference Include="Gua.QA.Runner" Version="[$(Phase1Version)]" />
     <PackageReference Include="Gua.Execution.Godot" Version="[$(Phase1Version)]" />
     <PackageReference Include="Gua.Execution.Unity" Version="[$(Phase1Version)]" />

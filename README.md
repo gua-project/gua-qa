@@ -1,6 +1,6 @@
 # Gua QA
 
-**English** | [日本語](https://github.com/gua-project/gua-qa/blob/main/README.ja.md) · [CLI guide](https://github.com/gua-project/gua-qa/blob/main/docs/cli.md)
+**English** | [日本語](https://github.com/gua-project/gua-qa/blob/main/README.ja.md) · [CLI guide](https://github.com/gua-project/gua-qa/blob/main/docs/cli.md) · [Reporting packages](https://github.com/gua-project/gua-qa/blob/main/docs/reporting.md)
 
 Gua QA launches games, runs tests and records results. [Gua](https://core.gua-project.dev/) lets tests interact with the game UI. Gua QA selects the build, device and tests for each run. Run Gua.Testing UI tests and Gua.Testing.Visual screenshot comparisons locally, or share results with your team through Gua Cloud.
 

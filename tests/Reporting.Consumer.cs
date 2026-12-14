@@ -1,0 +1,30 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+using Gua.Reporting;
+using Gua.Reporting.Cloud;
+
+var state = Directory.CreateTempSubdirectory();
+try
+{
+    var id = Guid.NewGuid().ToString("N");
+    var report = new LocalReport(Path.Combine(state.FullName, "runs"), id);
+    var manifest = new List<ArtifactReference>();
+    foreach (var name in new[] { "run", "primary", "completion", "result" })
+    {
+        var path = name + ".json";
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(new { runId = id, name });
+        File.WriteAllBytes(Path.Combine(report.DirectoryPath, path), bytes);
+        manifest.Add(new(id, "playtest-" + name, path, bytes.Length, Convert.ToHexStringLower(SHA256.HashData(bytes))));
+    }
+    File.WriteAllBytes(Path.Combine(report.DirectoryPath, "artifacts.json"),
+        JsonSerializer.SerializeToUtf8Bytes(manifest, JsonSerializerOptions.Web));
+    await report.SavePlaytestAsync(new(id, "playtest", new("sample", Guid.NewGuid(), "Linux", new string('a', 64)),
+        null, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, "passed", 0, []));
+    await report.SaveTransferAsync(TransferStatus.LocalOnly);
+    var summary = JsonSerializer.SerializeToElement(new { schemaVersion = 1, runId = id });
+    new RunOutbox(state.FullName).PrepareSummary(summary, "fixture", "policy-1");
+    if (new RunOutbox(state.FullName).PendingSummaryIds("fixture").Single() != id)
+        throw new InvalidDataException("Lost queued summary.");
+    Console.WriteLine("Reporting consumer passed.");
+}
+finally { state.Delete(true); }

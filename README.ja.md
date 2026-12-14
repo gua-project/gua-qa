@@ -1,6 +1,6 @@
 # Gua QA
 
-[English](README.md) | **日本語** · [CLI ガイド](docs/cli.ja.md)
+[English](README.md) | **日本語** · [CLI ガイド](docs/cli.ja.md) · [Reporting パッケージ](docs/reporting.md)
 
 Gua QA は、ゲームを起動してテストを実行し、その結果を記録する .NET ツールです。[Gua](https://core.gua-project.dev/) はゲームの UI を操作・観測する機能を提供し、Gua QA は「どのビルドを、どの端末で、どのテストにかけるか」を管理します。Gua.Testing で書いた UI テストや、Gua.Testing.Visual によるスクリーンショット比較を実行できます。ローカルで完結でき、チームで結果を共有したいときは Gua Cloud に接続できます。
 

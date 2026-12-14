@@ -9,6 +9,7 @@ try {
     $feed = $root.CreateSubdirectory('feed').FullName
     $ids = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'phase1-packages.txt')
     foreach ($id in $ids) { Copy-Item -LiteralPath (Join-Path $packagesPath "$id.$Version.nupkg") -Destination $feed }
+    & "$PSScriptRoot/Test-ReportingPackages.ps1" -Source $feed -Version $Version
     $config = Join-Path $root.FullName 'NuGet.Config'
     $escapedFeed = [Security.SecurityElement]::Escape($feed)
     "<configuration><packageSources><clear/><add key='phase1' value='$escapedFeed'/></packageSources><fallbackPackageFolders><clear/></fallbackPackageFolders></configuration>" | Set-Content $config
