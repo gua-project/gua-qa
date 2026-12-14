@@ -1,26 +1,28 @@
 # Gua QA
 
-Gua QA は、ゲームを起動してテストを実行し、その結果を記録する .NET ツールです。[Gua](https://core.gua-project.dev/) はゲームの UI を操作・観測する機能を提供し、Gua QA は「どのビルドを、どの端末で、どのテストにかけるか」を管理します。Gua.Testing で書いた UI テストや、Gua.Testing.Visual によるスクリーンショット比較を実行できます。ローカルで完結でき、チームで結果を共有したいときは Gua Cloud に接続できます。
+**English** | [日本語](https://github.com/gua-project/gua-qa/blob/main/README.ja.md) · [CLI guide](https://github.com/gua-project/gua-qa/blob/main/docs/cli.md)
 
-## 導入する
+Gua QA launches games, runs tests and records results. [Gua](https://core.gua-project.dev/) lets tests interact with the game UI. Gua QA selects the build, device and tests for each run. Run Gua.Testing UI tests and Gua.Testing.Visual screenshot comparisons locally, or share results with your team through Gua Cloud.
 
-お使いの OS に合わせて CLI をインストールできます。
+## Install the CLI
 
-| 環境 | インストールコマンド | 利用できる時期 |
+Check the [releases](https://github.com/gua-project/gua-qa/releases) for available builds. Package managers may take longer to list a release.
+
+| Platform | Command | Availability |
 | --- | --- | --- |
-| Windows x64 | `winget install --id GuaProject.GuaQA --exact` | Microsoft の WinGet カタログへの掲載後 |
-| macOS（Apple Silicon・Intel） | `brew install gua-project/tap/gua-qa` | [Gua の tap](https://github.com/gua-project/homebrew-tap) に安定版が反映された後 |
+| Windows x64 | `winget install --id GuaProject.GuaQA --exact` | Once listed in the Microsoft WinGet catalog |
+| macOS (Apple Silicon and Intel) | `brew install gua-project/tap/gua-qa` | Once the stable release reaches the [Gua tap](https://github.com/gua-project/homebrew-tap) |
 
-インストール後は `gua-qa --version` で確認できます。WinGet 版と Homebrew 版は .NET ランタイムを同梱しています。以下の UI テストをビルド・実行する場合は [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) もインストールしてください。
+Check the installation with `gua-qa --version`. WinGet and Homebrew builds include the .NET runtime. Install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) to build and run the UI sample below.
 
-.NET SDK を使う環境では NuGet の .NET Tool としても導入できます。先行版を選ぶ場合は `--version <バージョン>` を指定します。
+With the .NET 10 SDK you can also install the CLI as a .NET tool from NuGet. Add `--version <version>` to select a specific release.
 
 ```sh
 dotnet tool install --global Gua.QA.Cli
 gua-qa --version
 ```
 
-ビルドして試す場合は、このリポジトリからローカル用のツールを作成できます。以下の例は PowerShell 7 を使います。
+To build a local tool from source, run these commands in PowerShell 7.
 
 ```powershell
 git clone https://github.com/gua-project/gua-qa.git
@@ -30,53 +32,55 @@ dotnet tool install Gua.QA.Cli --source ./artifacts/packages --prerelease --tool
 $env:PATH = (Resolve-Path ./artifacts/tools).Path + [IO.Path]::PathSeparator + $env:PATH
 ```
 
-## 最初の UI テストを実行する
+## Run your first UI test
 
-.NET 10 SDK と CLI を用意し、リポジトリ直下で次のコマンドを実行します。
+Install the .NET 10 SDK and CLI. If you haven't cloned the repository yet, run `git clone https://github.com/gua-project/gua-qa.git` followed by `cd gua-qa`. From the repository root, try the sample without a config file or Cloud account.
 
 ```sh
 gua-qa run --ui-project ./examples/Gua.UiTests
 ```
 
-CLI がプロジェクトを Release ビルドし、テスト内に作った UI のボタンを押して表示が変わることを確認します。結果は実行ごとに `artifacts/gua-qa/runs/<runId>/` に保存されます。表示された `result.json` と同じフォルダーの `ui.trx` で各テストの合否を確認できます。再実行も同じコマンドです。
+The CLI builds the project in Release mode. The test creates its own UI, presses a button and checks that the display changes. Each run gets a directory under `artifacts/gua-qa/runs/<runId>/`. Open `ui.trx` next to the printed `result.json` path for individual results. Repeat the command to run the test again.
 
-自分のゲームを起動する場合や Cloud に結果を送る場合は、ゲーム・端末・テストを指定した `gua-qa.json` を用意します。[設定と実行例](https://github.com/gua-project/gua-qa/blob/main/docs/cli.md)
+To launch your own game or publish results, configure the game, device and tests in `gua-qa.json`. See [profiles and examples](https://github.com/gua-project/gua-qa/blob/main/docs/cli.md#profiles).
 
-**`gua-qa.json` は Git にコミットしないでください。** テスト DLL や作業ディレクトリの絶対パス、端末 ID など、Runner ごとの情報を含みます。自分のゲームでも `.gitignore` に `gua-qa.json` を追加してください。チームで設定例を共有するときは、パスや ID をサンプル値に置き換えた `gua-qa.example.json` を使えます。
+**Keep `gua-qa.json` out of Git.** It contains runner-specific device IDs and absolute paths to test assemblies and working directories. Add it to your game's `.gitignore`. Share a `gua-qa.example.json` with placeholder paths and IDs instead.
 
-## Gua Cloud と連携する
+## Connect to Gua Cloud
 
-1. [Gua Cloud](https://cloud.gua-project.dev/) の対象プロジェクトに Runner（テストを実行するマシン）を登録し、プロジェクト ID、Runner ID、登録資格情報を取得します。
-2. QA を実行するユーザーで登録資格情報を保存します。Windows では資格情報マネージャーを使います。PowerShell 7 の例です。同じユーザー・接続先・プロジェクトで Playtest または QA から保存済みなら、この手順は省略できます。
+On Windows, [register a runner with administrator approval](https://github.com/gua-project/gua-qa/blob/main/docs/cli.md#cloud-auth-register-windows). This also stores the credential. Set `$project` to your project ID in PowerShell and skip to step 3. For manual registration, follow all three steps.
+
+1. Register the machine that runs your tests as a runner in your [Gua Cloud](https://cloud.gua-project.dev/) project. Keep the project ID, runner ID and registration credential handy.
+2. Store the credential as the user who will run QA. Skip this step if QA or Playtest already stored it for the same user, origin and project. On Windows, use PowerShell 7 to save it in Credential Manager.
 
    ```powershell
    $project = 'your-project-id'
-   Read-Host 'Cloud が発行した登録資格情報' -MaskInput |
+   Read-Host 'Cloud registration credential' -MaskInput |
      gua-qa cloud-auth store --project $project
    ```
 
-   macOS では Runner ユーザーのキーチェーンに保存します。次の例は zsh 用です。入力した資格情報は画面に表示されません。
+   On macOS, use zsh to save it in the runner user's Keychain. The prompt hides your input.
 
    ```zsh
    project='your-project-id'
-   (IFS= read -rs 'credential?Cloud が発行した登録資格情報: ' && printf '%s\n' "$credential") |
+   (IFS= read -rs 'credential?Cloud registration credential: ' && printf '%s\n' "$credential") |
      gua-qa cloud-auth store --project "$project"
    ```
 
-3. 最初の UI テストで使ったプロジェクトに Cloud 出力を設定します。以下のコマンドは `gua-qa.json` と `desktop` プロファイルを作成します。Runner ID を自分の値に置き換えてください。
+3. Enable Cloud output for the sample. Replace `your-runner-id` with your runner ID. This creates `gua-qa.json` with a `desktop` profile.
 
    ```powershell
    gua-qa cloud enable --ui-project ./examples/Gua.UiTests --project $project --runner-id your-runner-id
    ```
 
-   既存の設定を使う場合は `--ui-project ./examples/Gua.UiTests` の代わりに `--profile desktop` を指定してください。
+   For an existing config, replace `--ui-project ./examples/Gua.UiTests` with `--profile desktop` or the name of your profile.
 
-`gua-qa run --config ./gua-qa.json --profile desktop` を実行すると、ローカルにも結果を保存し、Cloud の会員画面の「外部 Runner の実行履歴」で合否を確認できます。
+Run `gua-qa run --config ./gua-qa.json --profile desktop`. QA saves results locally. After submission, open your project's **Analysis logs** in Cloud. The **UI** tab shows test history and results. **Visual** shows screenshot comparisons.
 
-Cloud からジョブを受ける常設 Runner では、管理者が設定をゲームのチェックアウト外に配置します。次は、Runner ユーザーの `GuaQA` ディレクトリに配置した設定で待ち受ける例です。起動後、Cloud の会員画面で Runner とプロファイルを選びます。
+To accept jobs from Cloud, have the runner administrator place the configuration outside the game checkout. This example uses the runner user's `GuaQA` directory. Start the listener, then select the runner and profile in Cloud.
 
 ```powershell
 gua-qa listen --config "$HOME/GuaQA/gua-qa.json"
 ```
 
-スクリーンショットを共有したい場合は、画像を確認してから個別に送信します。[画像の送信と基準画像の承認](https://github.com/gua-project/gua-qa/blob/main/docs/cli.md#cloud-でレビューした基準画像を取り込む)
+Screenshots stay local until you share them. To include images in a run, [review and upload them before publishing the run](https://github.com/gua-project/gua-qa/blob/main/docs/cli.md#review-artifacts-before-publishing-a-run).
