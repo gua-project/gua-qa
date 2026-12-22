@@ -1,0 +1,180 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
+
+namespace Gua.Reporting;
+
+// The five Scenario/build fields are copied verbatim from Playtest's run.json.identity.
+// BuildSha256 identifies the product verified by the Runner.
+public sealed record PlaytestIdentity(string RunId, string ScenarioId, string DefinitionVersion, string ScenarioSha256,
+    string BuildId, string EnvironmentSha256, string BuildSha256);
+
+public sealed record PlaytestAsset(Guid ArtifactId, long Bytes, string Sha256)
+{
+    public static PlaytestAsset From(ArtifactReference artifact) =>
+        new(artifact.ArtifactId ?? throw new InvalidDataException("Missing Playtest artifact ID."),
+            artifact.Bytes, artifact.Sha256);
+}
+
+// Number is the zero-based presentation order. RunUs is an observed monotonic
+// timestamp, never a position inferred from FPS, PTS, or an engine tick.
+public sealed record PlaytestFrame(int Number, long Pts, long? RunUs, bool GapBefore = false);
+public sealed record PlaytestTimeline(int SchemaVersion, Guid ArtifactId, PlaytestIdentity Identity, PlaytestAsset Video,
+    int Width, int Height, int TimeBaseNumerator, int TimeBaseDenominator, IReadOnlyList<PlaytestFrame> Frames);
+public sealed record PlaytestAction(string Id, long RunUs, string Kind, string Name);
+public sealed record PlaytestState(string Id, long RunUs, IReadOnlyDictionary<string, JsonElement> Values);
+public sealed record PlaytestTrack<T>(int SchemaVersion, Guid ArtifactId, PlaytestIdentity Identity,
+    IReadOnlyList<T> Entries, PlaytestAsset? Timeline = null);
+public sealed record PlaytestSample<T>(long OffsetUs, T Entry);
+public sealed record PlaytestFrameContext(PlaytestFrame Frame, IReadOnlyList<PlaytestSample<PlaytestAction>> Actions,
+    IReadOnlyList<PlaytestSample<PlaytestState>> States);
+
+public sealed record PlaytestEvidence(PlaytestIdentity Identity, IReadOnlyList<ArtifactReference> Artifacts,
+    PlaytestTimeline? Timeline, PlaytestTrack<PlaytestAction>? Actions, PlaytestTrack<PlaytestState>? States)
+{
+    public const string VideoKind = "playtest-video";
+    public const string TimelineKind = "playtest-timeline";
+    public const string ActionsKind = "playtest-actions";
+    public const string StatesKind = "playtest-states";
+
+    public PlaytestFrameContext AtFrame(int number, long radiusUs)
+    {
+        if (Timeline == null || number < 0 || number >= Timeline.Frames.Count)
+            throw new ArgumentOutOfRangeException(nameof(number));
+        ArgumentOutOfRangeException.ThrowIfNegative(radiusUs);
+        var frame = Timeline.Frames[number];
+        if (frame.RunUs is not long time) return new(frame, [], []);
+        PlaytestSample<T>[] Nearby<T>(PlaytestTrack<T>? track, Func<T, long> readTime) =>
+            track?.Entries.Select(entry => new PlaytestSample<T>(readTime(entry) - time, entry))
+                .Where(item => Math.Abs(item.OffsetUs) <= radiusUs).ToArray() ?? [];
+        return new(frame, Nearby(Actions, a => a.RunUs), Nearby(States, s => s.RunUs));
+    }
+}
+
+public sealed partial class LocalReport
+{
+    private const long MaxSafeInteger = 9_007_199_254_740_991;
+    private static readonly JsonSerializerOptions EvidenceJson = new(Json)
+    {
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow, PropertyNameCaseInsensitive = false,
+        NumberHandling = JsonNumberHandling.Strict
+    };
+    private sealed record StoredIdentity(string ScenarioId, string DefinitionVersion, string ScenarioSha256,
+        string BuildId, string EnvironmentSha256);
+    private sealed record DocumentHeader(string RunId, StoredIdentity? Identity = null);
+
+    // Trust the saved envelope, not a subsequently replaced adapter manifest.
+    public async Task<PlaytestEvidence?> ReadPlaytestEvidenceAsync(CancellationToken token = default) =>
+        await VerifyPlaytestAsync(await ReadEnvelopeAsync(token), token);
+
+    private static bool PublicId(string? value) => value != null &&
+        Regex.IsMatch(value, @"\A[A-Za-z0-9][A-Za-z0-9._-]{0,127}\z");
+    private static bool Digest(string? value) => value != null && Regex.IsMatch(value, @"\A[0-9a-f]{64}\z");
+
+    private async Task<PlaytestEvidence?> VerifyPlaytestAsync(ReportEnvelope envelope, CancellationToken token)
+    {
+        if (envelope.TestType != "playtest" || envelope.RunId != RunId || envelope.Artifacts.Count is < 4 or > 8)
+            throw new InvalidDataException("Expected four Playtest documents and up to four review artifacts.");
+        var required = new[] { "run", "primary", "completion", "result" }
+            .ToDictionary(name => "playtest-" + name, name => name + ".json", StringComparer.Ordinal);
+        var assets = new Dictionary<string, ArtifactReference>(StringComparer.Ordinal);
+        var ids = new HashSet<Guid>();
+        foreach (var file in envelope.Artifacts)
+        {
+            if (file == null || string.IsNullOrEmpty(file.Kind) || file.RunId != RunId)
+                throw new InvalidDataException("Invalid Playtest reference.");
+            if (required.Remove(file.Kind, out var path))
+            {
+                if (file.Path != path) throw new InvalidDataException("Unexpected Playtest document path.");
+            }
+            else if (file.Kind is not (PlaytestEvidence.VideoKind or PlaytestEvidence.TimelineKind or
+                PlaytestEvidence.ActionsKind or PlaytestEvidence.StatesKind) ||
+                file.ArtifactId is not Guid id || id == Guid.Empty || !ids.Add(id) || !assets.TryAdd(file.Kind, file) ||
+                !Digest(file.Sha256) || file.Bytes is <= 0 or > MaxSafeInteger)
+                throw new InvalidDataException("Unexpected or duplicate Playtest evidence.");
+        }
+        if (required.Count != 0 || assets.ContainsKey(PlaytestEvidence.VideoKind) != assets.ContainsKey(PlaytestEvidence.TimelineKind))
+            throw new InvalidDataException("Incomplete Playtest manifest or missing video/timeline pair.");
+        await VerifyArtifactsAsync(envelope, token);
+        // Older four-document manifests carry no media identity contract.
+        if (assets.Count == 0) return null;
+
+        // Only the identity is needed. Interpretation of goals, events and verdicts stays in Playtest.
+        StoredIdentity? stored = null;
+        foreach (var file in envelope.Artifacts.Where(a => !assets.ContainsKey(a.Kind)))
+        {
+            using var input = OpenArtifact(file.Path);
+            var header = await JsonSerializer.DeserializeAsync<DocumentHeader>(input, Json, token);
+            if (header?.RunId != RunId) throw new InvalidDataException("Playtest document belongs to another Run.");
+            if (file.Kind == "playtest-run") stored = header.Identity;
+        }
+        if (stored == null || !PublicId(stored.ScenarioId) || !PublicId(stored.DefinitionVersion) || !PublicId(stored.BuildId) ||
+            !Digest(stored.ScenarioSha256) || !Digest(stored.EnvironmentSha256) ||
+            !Digest(envelope.Environment.BuildSha256.ToLowerInvariant()))
+            throw new InvalidDataException("Invalid Playtest Scenario or build identity.");
+        var identity = new PlaytestIdentity(RunId, stored.ScenarioId, stored.DefinitionVersion, stored.ScenarioSha256,
+            stored.BuildId, stored.EnvironmentSha256, envelope.Environment.BuildSha256.ToLowerInvariant());
+
+        async Task<T> Read<T>(ArtifactReference file)
+        {
+            var bytes = await ReadVerifiedAsync(file, 16 * 1024 * 1024, token);
+            return JsonSerializer.Deserialize<T>(bytes, EvidenceJson) ?? throw new InvalidDataException("Missing Playtest document.");
+        }
+
+        PlaytestTimeline? timeline = null;
+        PlaytestAsset? timelineRef = null;
+        if (assets.TryGetValue(PlaytestEvidence.TimelineKind, out var index))
+        {
+            timelineRef = PlaytestAsset.From(index);
+            timeline = await Read<PlaytestTimeline>(index);
+            if (timeline.SchemaVersion != 1 || timeline.ArtifactId != index.ArtifactId || timeline.Identity != identity ||
+                timeline.Video != PlaytestAsset.From(assets[PlaytestEvidence.VideoKind]) ||
+                timeline.Width <= 0 || timeline.Height <= 0 || timeline.TimeBaseNumerator <= 0 ||
+                timeline.TimeBaseDenominator <= 0 || timeline.Frames.Count == 0)
+                throw new InvalidDataException("Timeline does not match this Run and recording.");
+            long pts = -1, lastObserved = -1;
+            for (int i = 0; i < timeline.Frames.Count; i++)
+            {
+                var frame = timeline.Frames[i];
+                if (frame == null || frame.Number != i || frame.Pts <= pts || frame.Pts > MaxSafeInteger ||
+                    frame.RunUs is < 0 or > MaxSafeInteger || frame.RunUs < lastObserved)
+                    throw new InvalidDataException("Invalid presentation order or monotonic clock mapping.");
+                pts = frame.Pts;
+                lastObserved = frame.RunUs ?? lastObserved;
+            }
+        }
+
+        async Task<PlaytestTrack<T>?> Track<T>(string kind, Func<T, (string Id, long Time, bool Valid)> check)
+        {
+            if (!assets.TryGetValue(kind, out var file)) return null;
+            var track = await Read<PlaytestTrack<T>>(file);
+            if (track.SchemaVersion != 1 || track.Identity != identity || track.ArtifactId != file.ArtifactId ||
+                track.Timeline != timelineRef) throw new InvalidDataException("History belongs to another Run or timeline.");
+            long previous = -1;
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var entry in track.Entries)
+            {
+                if (entry == null) throw new InvalidDataException("Missing Playtest observation.");
+                var (id, time, valid) = check(entry);
+                if (!PublicId(id) || !seen.Add(id) || time is < 0 or > MaxSafeInteger || time < previous || !valid)
+                    throw new InvalidDataException("Invalid public Playtest observation.");
+                previous = time;
+            }
+            return track;
+        }
+        var actions = await Track<PlaytestAction>(PlaytestEvidence.ActionsKind,
+            a => (a.Id, a.RunUs, a.Kind is "action" or "event" && PublicId(a.Name)));
+        var states = await Track<PlaytestState>(PlaytestEvidence.StatesKind,
+            s => (s.Id, s.RunUs, s.Values.Count is > 0 and <= 128 &&
+                s.Values.All(p => PublicId(p.Key) && PublicValue(p.Value))));
+        return new(identity, assets.Values.ToArray(), timeline, actions, states);
+    }
+
+    private static bool PublicValue(JsonElement value) => value.ValueKind switch
+    {
+        JsonValueKind.True or JsonValueKind.False => true,
+        JsonValueKind.Number => value.TryGetDouble(out var n) && Math.Abs(n) <= MaxSafeInteger,
+        JsonValueKind.String => PublicId(value.GetString()),
+        _ => false
+    };
+}

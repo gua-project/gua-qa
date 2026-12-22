@@ -174,6 +174,19 @@ var bytes = Gua.Cloud.Client.ShareableLog.FromGuaLogs(logs.RootElement);
 await File.WriteAllBytesAsync(Path.Combine(outputDirectory, "shareable-log.json"), bytes);
 ```
 
+## Share selected Playtest recordings and histories
+
+For `test.type: "playtest"` with the [four-document manifest](reporting.md), QA keeps the original Playtest `result.json`. Choose `output: "local"` for offline storage or `"cloud"` to submit only the v1 summary from `cloud-run.json`. Retry an interrupted submission with `gua-qa runs retry --config ./gua-qa.json --run <runId>`.
+
+Recording and sharing require separate consent. Once the [receiver supports these attachments](review-contract.md), review each file and create a [Runner approval file](reporting.md#添付の共有許可). Use the same registration that submitted the summary. Run `send` once and use `retry` after interruption.
+
+```powershell
+gua-qa artifacts send --config ./gua-qa.json --run <runId> --playtest-approval ./review/approval.json
+gua-qa artifacts retry --config ./gua-qa.json --run <runId> --playtest-approval ./review/approval.json
+```
+
+Approve the video and timeline together. You may exclude actions or Game State individually. Remove the approval file or switch the profile to `local` to stop further transfers. Previously shared data requires separate deletion. The general `artifacts retry --config <file>` command skips these attachments.
+
 ## Manage Visual baselines locally
 
 A `"type": "visual"` test can specify a `baseline`. QA selects the latest approval matching the screen `name`, `environment` (such as OS and renderer), pixel `width` and `height`. Add `sha256` to pin a particular approval.
@@ -239,14 +252,39 @@ After all three approvals, the same environment should pass. Append `"--changed"
 
 `GUA_QA_VISUAL_PLAN` points to an absolute JSON file path. Each array entry contains `id`, comparison `name`, `variant` and baseline `sha256` (null if missing). Use the shared `GUA_QA_BASELINE_DIRECTORY`. Write each comparison JSON and images under `visual/check-<id>/` and declare them in `artifacts.json` as `comparison` and `image` respectively. Register failure details as `unreachable.txt` or `capture_failed.txt` directly under that checkpoint directory. Continue after missing baselines, pixel differences or dimension mismatches. Stop after navigation or capture failures.
 
-Cloud output includes `visualCheckpoints` in Run v2. Open **Analysis logs → Visual** for per-screen results and shared images. Upload reviewed images with `artifacts send`. To associate an image with a checkpoint and role (`actual`, `expected` or `diff`) on an existing run, separately call the [Cloud image association API](https://github.com/gua-project/gua-cloud/blob/main/docs/external-runs.md).
+Cloud output includes `visualCheckpoints` in Run v2. Images stay local until reviewed. To upload and associate one with a submitted run, specify its checkpoint, role (`actual`, `expected` or `diff`) and reviewed SHA-256. The `expected` hash must match the baseline used.
+
+```powershell
+gua-qa artifacts send --config ./gua-qa.json --run <runId> --checkpoint settings-open --role actual --reviewed-sha256 <sha256>
+gua-qa artifacts retry --config ./gua-qa.json
+```
+
+Use `retry` only after interruption. Sharing an image, commenting on it and approving a baseline are separate actions.
 
 Run the integration test with `python scripts/test-settings-visual.py --godot <godot-executable> --addon <addons/gua>`. If port 18765 is busy, use `--port` for the test or `-Port` when generating the profile.
 
+### Compare buttons and menus in the same run
+
+Build the CLI from this branch. Add `-Components` to the `New-Profile.ps1` command above and use a fresh directory. This inserts the following checkpoints between `settings-open` and `pause-menu`, for a total of six comparisons.
+
+```json
+[
+  {"id":"menu","target":{"id":"settings-menu","state":"open","width":480,"height":240}},
+  {"id":"start","target":{"id":"start-game","state":"normal","width":160,"height":40}},
+  {"id":"confirm","target":{"id":"confirm","state":"disabled","width":160,"height":40}}
+]
+```
+
+`scenario.width/height` describe the full screenshot. `target.width/height` are the expected crop dimensions in physical pixels. Supply `scenario.viewport` when UI coordinates differ from screenshot pixels. For a 640×360 UI rendered at 2× within a 1320×740 frame, use `{"logicalWidth":640,"logicalHeight":360,"x":20,"y":10,"width":1280,"height":720}` and set the dimensions of a 160×40 button to 320×80.
+
+The [sample adapter](../examples/SettingsVisual/ComponentCapture.cs) checks visibility, state and stable bounds, then crops a rendered screenshot in memory. Overlays within the rectangle remain visible. Failed component captures never fall back to saving the full screen. Check `visualCheckpoints[]` in `envelope.json` for `component.crop` or `component.failure` and the available `images.actual/expected/diff` references. Scenarios without `target` keep the previous format.
+
+Use `baseline approve --checkpoint <id>` for a component. Its comparison name is `component.baselineName`. Run `python scripts/test-settings-visual.py --godot <godot-executable> --addon <addons/gua> --components` to check background changes, text overflow and state mismatches. Keep `output: "local"` until your Cloud receiver supports component metadata. The [proposed contract](review-contract.md) lists adapter requirements, failure codes and payload examples.
+
 ### Import a baseline reviewed in Cloud
 
-1. Inspect `actual.png`. To attach it, [upload the image before publishing the local run](#review-artifacts-before-publishing-a-run). For an existing run, use the association API above as needed.
-2. As an admin or developer, open the run in **Analysis logs → Visual**. Select **Review and approve this image as a baseline** on the actual image. Check the image, dimensions, source commit and baseline branch. Approve with the profile's baseline name (checkpoint ID for scenarios) and environment.
+1. Inspect `actual.png`. [Upload the image before publishing the local run](#review-artifacts-before-publishing-a-run) or use the `artifacts send --checkpoint` command above for a submitted run.
+2. As an admin or developer, open the run in **Analysis logs → Visual**. Select **Review and approve this image as a baseline** on the actual image. Check the image, dimensions, source commit and baseline branch. Approve with the profile's baseline name (checkpoint ID for full screens, `component.baselineName` for components) and environment.
 3. Select **Download current approval record** to save the QA record as `approval.json`. Save the image as `baseline.png`. On a runner configured for the same Cloud project, run the following commands. For scenarios, append `--checkpoint <id>` to `baseline import`.
 
 ```powershell

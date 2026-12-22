@@ -8,7 +8,7 @@ using Gua.Cloud.Client;
 namespace Gua.Reporting.Cloud;
 
 // Keep the runner's public projection outside the directory populated by the adapter.
-public sealed class RunOutbox(string stateDirectory, string? runsDirectory = null)
+public sealed partial class RunOutbox(string stateDirectory, string? runsDirectory = null)
 {
     private string QaQueue => Path.Combine(stateDirectory, "run-outbox");
     private string SummaryQueue => Path.Combine(stateDirectory, "summary-outbox");
@@ -51,6 +51,20 @@ public sealed class RunOutbox(string stateDirectory, string? runsDirectory = nul
         }
     }
 
+    internal JsonElement PreparedRun(string id, string registration, bool summary, bool requireDelivery = true)
+    {
+        CheckId(id);
+        var path = Path.Combine(summary ? SummaryQueue : QaQueue, id + ".json");
+        using var file = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+        var entry = JsonSerializer.Deserialize<Entry>(file, Strict);
+        if (entry is not { Frozen: true } || requireDelivery && !entry.Delivered || entry.Registration != registration ||
+            entry.Body.GetProperty("runId").GetString() != id ||
+            summary && (string.IsNullOrWhiteSpace(entry.PolicyKey) ||
+                entry.SummaryHash != SummaryHash(entry.Body, entry.Registration, entry.PolicyKey)))
+            throw new InvalidDataException("Submit the Run to this registration before sharing evidence.");
+        return entry.Body;
+    }
+
     private static void Prepare(string queue, Entry entry)
     {
         var id = entry.Body.GetProperty("runId").GetString() ?? throw new InvalidDataException("Missing run ID.");
@@ -59,7 +73,7 @@ public sealed class RunOutbox(string stateDirectory, string? runsDirectory = nul
         Save(queue, id, entry, replace: false);
     }
 
-    private static void Save(string queue, string id, Entry entry, bool replace)
+    private static void Save<T>(string queue, string id, T entry, bool replace)
     {
         var temp = Path.Combine(queue, Path.GetRandomFileName());
         try

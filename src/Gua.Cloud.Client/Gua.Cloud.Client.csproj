@@ -4,4 +4,7 @@
     <Description>Gua QA foundation: Gua.Cloud.Client.</Description>
     <IsPackable>true</IsPackable>
   </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Gua.Reporting.Cloud" />
+  </ItemGroup>
 </Project>

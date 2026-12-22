@@ -22,6 +22,8 @@ internal static class Program
         gua-qa listen --config <gua-qa.json>
         gua-qa device register|update --config <gua-qa.json> --name <name> --device <runtime-device.json>
         gua-qa artifacts send --config <file> --run <id> --kind report|video|image|log --reviewed-sha256 <digest>
+        gua-qa artifacts send --config <file> --run <id> --checkpoint <id> --role actual|expected|diff --reviewed-sha256 <digest>
+        gua-qa artifacts send|retry --config <file> --run <id> --playtest-approval <file>
         gua-qa baseline approve --config <file> --profile <id> --run <id> --checkpoint <id> --reviewed-sha256 <digest>
         gua-qa baseline import --config <file> --profile <id> --png <file> --approval <json> [--checkpoint <id>]
         gua-qa baseline approve --config <file> --profile <id> --png <file> --reviewed-sha256 <digest>
@@ -59,6 +61,8 @@ internal static class Program
         bool deviceCommand = args is ["device", "register" or "update", "--config", _, "--name", _, "--device", _];
         bool runTransfer = args is ["runs", "send" or "retry", "--config", _, "--run", _];
         bool artifactCommand = args is ["artifacts", "retry", "--config", _] or
+            ["artifacts", "send" or "retry", "--config", _, "--run", _, "--playtest-approval", _] or
+            ["artifacts", "send", "--config", _, "--run", _, "--checkpoint", _, "--role", "actual" or "expected" or "diff", "--reviewed-sha256", _] or
             ["artifacts", "send", "--config", _, "--run", _, "--kind", "report" or "video" or "image" or "log", "--reviewed-sha256", _];
         bool approveBaseline = args is ["baseline", "approve", "--config", _, "--profile", _, "--png", _, "--reviewed-sha256", _] or
             ["baseline", "approve", "--config", _, "--profile", _, "--run", _, "--checkpoint", _, "--reviewed-sha256", _] or
@@ -123,7 +127,11 @@ internal static class Program
             if (runTransfer)
             {
                 using var client = Connect(config.Cloud!, RunnerPermissions.SubmitRuns);
-                await new RunOutbox(config.StateDirectory).SendQaAsync(args[5], client, args[1] == "retry", stop.Token);
+                var queue = new RunOutbox(config.StateDirectory);
+                if (args[1] == "retry" && (await new Gua.Reporting.LocalReport(Path.Combine(config.StateDirectory, "runs"),
+                        args[5]).ReadEnvelopeAsync(stop.Token)).TestType == "playtest")
+                    await PlaytestDelivery.SendSummaryAsync(config, args[5], client, stop.Token);
+                else await queue.SendQaAsync(args[5], client, args[1] == "retry", stop.Token);
                 Console.WriteLine(args[5]);
                 return 0;
             }
@@ -131,7 +139,11 @@ internal static class Program
             {
                 using var client = Connect(config.Cloud!, RunnerPermissions.SubmitRuns);
                 var outbox = new ArtifactOutbox(config.StateDirectory, client);
-                if (args[1] == "retry") await outbox.RetryAsync(stop.Token);
+                if (args.Length == 8)
+                    await PlaytestDelivery.DeliverAsync(config, args[5], client, args[7], args[1] == "retry", stop.Token);
+                else if (args[1] == "retry") await outbox.RetryAsync(stop.Token);
+                else if (args[6] == "--checkpoint")
+                    Console.WriteLine(await outbox.SendReviewedVisualAsync(args[5], args[7], args[9], args[11], stop.Token));
                 else Console.WriteLine(await outbox.SendReviewedAsync(args[5], args[7], args[9], stop.Token));
                 return 0;
             }

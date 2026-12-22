@@ -84,3 +84,5 @@ gua-qa listen --config "$HOME/GuaQA/gua-qa.json"
 ```
 
 スクリーンショットは自動送信されません。Run に画像を添付する場合は、[初回送信前に画像を確認して送る手順](docs/cli.ja.md#成果物を確認してから-run-を公開する)を参照してください。
+
+ソースからビルドすると、[ボタンとメニューの比較](docs/cli.ja.md#ボタンとメニューを同じ-run-で比較する)と [Playtest の録画・履歴の検証](docs/reporting.md)をローカルで試せます。新しい Cloud 連携の対応範囲は[受け渡し仕様](docs/review-contract.md)を参照してください。

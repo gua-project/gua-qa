@@ -5,11 +5,19 @@ using System.Text.RegularExpressions;
 
 namespace Gua.Reporting;
 
-public sealed record ArtifactReference(string RunId, string Kind, string Path, long Bytes, string Sha256);
+public sealed record ArtifactReference(string RunId, string Kind, string Path, long Bytes, string Sha256)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? ArtifactId { get; init; }
+}
 public sealed record ReportEnvironment(string ProfileId, Guid DeviceId, string Platform, string BuildSha256);
 public sealed record VisualCheckpoint(string Id, string Environment, int Width, int Height, string Status, string Reason,
     long? DifferentPixels, string? BaselineSha256, IReadOnlyList<ArtifactReference> Artifacts,
-    string? BaselineBranch = null, string? BaselineSourceCommitSha = null, string? BaselineFailure = null);
+    string? BaselineBranch = null, string? BaselineSourceCommitSha = null, string? BaselineFailure = null)
+{
+    public VisualComponent? Component { get; init; }
+    public VisualImages? Images { get; init; }
+}
 public sealed record ReportEnvelope(string RunId, string TestType, ReportEnvironment Environment, string? CommitSha,
     DateTimeOffset StartedAt, DateTimeOffset FinishedAt, string Status, int ExitCode,
     IReadOnlyList<ArtifactReference> Artifacts, string? JobId = null, string? AttemptId = null, UiCaseSummary? UiCases = null, IReadOnlyList<VisualCheckpoint>? VisualCheckpoints = null)
@@ -20,7 +28,7 @@ public sealed record ReportEnvelope(string RunId, string TestType, ReportEnviron
 [JsonConverter(typeof(JsonStringEnumConverter<TransferStatus>))]
 public enum TransferStatus { LocalOnly, Pending, Submitted, Failed }
 
-public sealed class LocalReport
+public sealed partial class LocalReport
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
@@ -51,19 +59,24 @@ public sealed class LocalReport
     // The adapter has exited before the runner consumes its manifest and finished files.
     public async Task SaveAsync(ReportEnvelope envelope, CancellationToken token = default)
     {
+        await VerifyArtifactsAsync(envelope, token);
+        await WriteAsync("envelope.json", envelope, false, token);
+    }
+
+    private async Task VerifyArtifactsAsync(ReportEnvelope envelope, CancellationToken token)
+    {
         if (envelope.RunId != RunId) throw new InvalidDataException("Envelope belongs to another run.");
         RejectLink(DirectoryPath);
         var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var artifact in envelope.Artifacts)
         {
             if (artifact is null || artifact.RunId != RunId || string.IsNullOrWhiteSpace(artifact.Kind) ||
-                !paths.Add(artifact.Path)) throw new InvalidDataException("Invalid artifact reference.");
+                string.IsNullOrEmpty(artifact.Path) || !paths.Add(artifact.Path)) throw new InvalidDataException("Invalid artifact reference.");
             using var input = OpenArtifact(artifact.Path);
             if (input.Length != artifact.Bytes || !Convert.ToHexString(await SHA256.HashDataAsync(input, token))
                 .Equals(artifact.Sha256, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Artifact content does not match its reference.");
         }
-        await WriteAsync("envelope.json", envelope, false, token);
     }
 
     // Bind the four published documents to their roles without interpreting Playtest verdicts.
@@ -71,16 +84,9 @@ public sealed class LocalReport
     {
         if (envelope.TestType != "playtest" || envelope.Artifacts.Count != 0)
             throw new InvalidDataException("Expected a Playtest envelope without preselected artifacts.");
-        var references = await ReadAdapterArtifactsAsync(token);
-        var expected = new[] { "run", "primary", "completion", "result" }
-            .ToDictionary(name => "playtest-" + name, name => name + ".json", StringComparer.Ordinal);
-        foreach (var reference in references)
-        {
-            if (reference is null || !expected.Remove(reference.Kind, out var path) || reference.Path != path)
-                throw new InvalidDataException("Unexpected Playtest artifact.");
-        }
-        if (expected.Count != 0) throw new InvalidDataException("Incomplete Playtest manifest.");
-        await SaveAsync(envelope with { Artifacts = references }, token);
+        var saved = envelope with { Artifacts = await ReadAdapterArtifactsAsync(token) };
+        await VerifyPlaytestAsync(saved, token);
+        await WriteAsync("envelope.json", saved, false, token);
     }
 
     public FileStream OpenArtifact(string relativePath)
@@ -101,6 +107,36 @@ public sealed class LocalReport
         return File.OpenRead(path);
     }
 
+    private static readonly JsonSerializerOptions EnvelopeJson = new(Json)
+    {
+        RespectRequiredConstructorParameters = false, PropertyNameCaseInsensitive = false
+    };
+
+    public async Task<ReportEnvelope> ReadEnvelopeAsync(CancellationToken token = default)
+    {
+        using var input = OpenArtifact("envelope.json");
+        using var doc = await JsonDocument.ParseAsync(input, new JsonDocumentOptions { AllowDuplicateProperties = false }, token);
+        if (!doc.RootElement.TryGetProperty("schemaVersion", out var version) || version.GetInt32() != 1 ||
+            doc.RootElement.Deserialize<ReportEnvelope>(EnvelopeJson) is not {} envelope ||
+            envelope.RunId != RunId || envelope.Artifacts == null || envelope.Environment == null ||
+            envelope.Artifacts.Any(a => a == null) || envelope.VisualCheckpoints?.Any(p => p?.Artifacts == null) == true)
+            throw new InvalidDataException("Unexpected run envelope.");
+        return envelope;
+    }
+
+    public async Task<byte[]> ReadVerifiedAsync(ArtifactReference artifact, int maxBytes, CancellationToken token = default)
+    {
+        if (artifact.RunId != RunId || artifact.Bytes <= 0 || artifact.Bytes > maxBytes)
+            throw new InvalidDataException("Unexpected artifact run or size.");
+        using var input = OpenArtifact(artifact.Path);
+        if (input.Length != artifact.Bytes) throw new InvalidDataException("Artifact size changed.");
+        byte[] bytes = new byte[(int)artifact.Bytes];
+        await input.ReadExactlyAsync(bytes, token);
+        if (!Convert.ToHexStringLower(SHA256.HashData(bytes)).Equals(artifact.Sha256, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Artifact content changed.");
+        return bytes;
+    }
+
     public async Task<IReadOnlyList<ArtifactReference>> ReadAdapterArtifactsAsync(CancellationToken token = default)
     {
         RejectLink(DirectoryPath);
@@ -108,8 +144,10 @@ public sealed class LocalReport
         try { RejectLink(manifest); }
         catch (FileNotFoundException) { return []; }
         using var input = File.OpenRead(manifest);
-        return await JsonSerializer.DeserializeAsync<ArtifactReference[]>(input, Json, token)
+        var files = await JsonSerializer.DeserializeAsync<ArtifactReference[]>(input, Json, token)
             ?? throw new InvalidDataException("Empty artifact manifest.");
+        if (files.Any(a => a == null)) throw new InvalidDataException("Missing artifact reference.");
+        return files;
     }
 
     public Task SaveTransferAsync(TransferStatus status, CancellationToken token = default)

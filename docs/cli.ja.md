@@ -175,6 +175,19 @@ var bytes = Gua.Cloud.Client.ShareableLog.FromGuaLogs(logs.RootElement);
 await File.WriteAllBytesAsync(Path.Combine(outputDirectory, "shareable-log.json"), bytes);
 ```
 
+## Playtest の録画と履歴を選んで共有する
+
+`test.type` が `playtest` で [4 文書のマニフェスト](reporting.md)を使うと、QA は Playtest の `result.json` を保持します。`output: "local"` なら保存だけ、`"cloud"` なら `cloud-run.json` の v1 サマリーだけを送ります。サマリーの通信失敗時は `gua-qa runs retry --config ./gua-qa.json --run <runId>` を使います。
+
+録画許可と共有許可は別です。[受信側の対応](review-contract.md)後に、送信済みサマリーと同じ Runner で、レビュー済みのファイルを列挙した[共有許可ファイル](reporting.md#添付の共有許可)を用意します。初回は `send`、中断後は `retry` を使います。
+
+```powershell
+gua-qa artifacts send --config ./gua-qa.json --run <runId> --playtest-approval ./review/approval.json
+gua-qa artifacts retry --config ./gua-qa.json --run <runId> --playtest-approval ./review/approval.json
+```
+
+動画と時刻索引は一組です。行動履歴と Game State は個別に除外できます。許可ファイルを削除するか、プロファイルを `local` に戻すと次の転送を停止できます。共有済みデータの削除は別途必要です。通常の `artifacts retry --config <file>` で Playtest の添付は送られません。
+
 ## Visual テストの基準画像をローカルで管理する
 
 `type: "visual"` のテストには、基準画像を選ぶための `baseline` を指定できます。`name` は比較する画面、`environment` は OS やレンダラーなどの組み合わせ、`width` と `height` はピクセル数です。この4項目が一致する画像のうち、最後に承認した版を使います。特定の承認済み版に固定する場合は、同じオブジェクトに `sha256` を指定してください。
@@ -238,14 +251,39 @@ gua-qa run --config $config --profile desktop
 
 **アダプター契約**　CLI は `GUA_QA_VISUAL_PLAN` に JSON ファイルの絶対パスを渡します。配列の各要素は `id`、比較名 `name`、`variant`、準備できた基準画像の `sha256`（欠損時は null）を持ちます。比較には共通の `GUA_QA_BASELINE_DIRECTORY` を使います。各チェックポイントの比較 JSON と画像を `visual/check-<id>/` 以下に保存し、通常の `artifacts.json` に宣言します。比較 JSON の kind は `comparison`、画像は `image` です。到達・撮影失敗の詳細は同ディレクトリ直下の `unreachable.txt` または `capture_failed.txt` として登録します。欠損・画素差分・寸法不一致の後は比較を続け、到達・撮影失敗の後は打ち切ります。
 
-Cloud 出力では Run v2 に `visualCheckpoints` を含めます。「分析ログ」→「Visual」で各画面の判定と共有済みの画像を確認できます。画像は自動送信されません。`artifacts send` は画像を転送します。送信済み Run の特定の画面と用途（`actual`、`expected`、`diff`）への関連付けには、別途 [Cloud の画像関連付け API](https://github.com/gua-project/gua-cloud/blob/main/docs/external-runs.md) を使います。
+Cloud 出力では Run v2 に `visualCheckpoints` を含めます。画像は自動送信されません。送信済み Run に画像を関連付けるには、内容を確認した画像の SHA-256 と、対応するチェックポイント ID、用途（`actual`、`expected`、`diff`）を指定します。`expected` には比較で使った基準画像のハッシュが必要です。
+
+```powershell
+gua-qa artifacts send --config ./gua-qa.json --run <runId> --checkpoint settings-open --role actual --reviewed-sha256 <sha256>
+gua-qa artifacts retry --config ./gua-qa.json
+```
+
+`retry` は中断時だけ使用します。画像の共有・位置コメント・基準画像の承認は別々の操作です。
 
 実機検証は `python scripts/test-settings-visual.py --godot <Godot本体> --addon <addons/gua>` で実行できます。ポート 18765 が使用中なら `--port`、プロファイル生成時は `-Port` で変更できます。
 
+### ボタンとメニューを同じ Run で比較する
+
+このブランチの CLI をビルドし、上の `New-Profile.ps1` に `-Components` を追加して新しいフォルダーに生成します。`settings-open` と `pause-menu` の間に、次のような部品チェックポイントが入ります。全画面の 3 件と合わせて 6 件を比較します。
+
+```json
+[
+  {"id":"menu","target":{"id":"settings-menu","state":"open","width":480,"height":240}},
+  {"id":"start","target":{"id":"start-game","state":"normal","width":160,"height":40}},
+  {"id":"confirm","target":{"id":"confirm","state":"disabled","width":160,"height":40}}
+]
+```
+
+`scenario.width/height` はスクリーンショット全体、`target.width/height` は切り出し後の物理ピクセル数です。論理座標と画像が異なる場合は `scenario.viewport` を指定します。例えば 1320×740 の画像内に 640×360 の UI を 2 倍で描画した場合は `{"logicalWidth":640,"logicalHeight":360,"x":20,"y":10,"width":1280,"height":720}` です。160×40 のボタンは 320×80 と指定します。
+
+[サンプルアダプター](../examples/SettingsVisual/ComponentCapture.cs)は、表示状態と矩形の安定を確認し、描画済み画像をメモリ上で切り出します。矩形内の重なりは写ります。部品の取得に失敗したときに全画面で代用しません。`envelope.json` の `visualCheckpoints[]` には `component.crop` または `component.failure`、取得できた画像の `images.actual/expected/diff` を保存します。`target` のないシナリオは従来の形式です。
+
+部品の比較にも `baseline approve --checkpoint <id>` が使えます。比較名は `component.baselineName` を確認してください。`python scripts/test-settings-visual.py --godot <Godot本体> --addon <addons/gua> --components` で背景差分、文字のはみ出し、状態違いを確認できます。部品情報を受け取れる Cloud が用意されるまでは `output: "local"` のまま利用してください。[アダプターと Cloud の契約案](review-contract.md)に失敗理由と送信例を記載しています。
+
 ### Cloud でレビューした基準画像を取り込む
 
-1. 実測画像 `actual.png` を開いて確認します。Run に添付するには、[ローカル実行後に画像、Run の順で送信](#成果物を確認してから-run-を公開する)します。送信済みの Run では、必要に応じて上記の API で画像を関連付けます。
-2. 管理者または開発者として「分析ログ」→「Visual」で Run 詳細を開き、実測画像の「この画像を基準画像として確認・承認」を選びます。画像・寸法・元コミット・基準ブランチを確認し、プロファイルと同じ基準画像名（シナリオではチェックポイント ID）と環境名を指定して承認します。
+1. 実測画像 `actual.png` を開いて確認します。[ローカル実行後に画像、Run の順で送信](#成果物を確認してから-run-を公開する)するか、送信済み Run に上記の `artifacts send --checkpoint` で画像を関連付けます。
+2. 管理者または開発者として「分析ログ」→「Visual」で Run 詳細を開き、実測画像の「この画像を基準画像として確認・承認」を選びます。画像・寸法・元コミット・基準ブランチを確認し、プロファイルと同じ基準画像名（全画面シナリオはチェックポイント ID、部品は `component.baselineName`）と環境名を指定して承認します。
 3. 「現在の承認記録を保存」で QA 用の `approval.json` を取得し、画像を `baseline.png` として保存します。同じ Cloud プロジェクトを設定した Runner で次のコマンドを実行します。シナリオの場合は `baseline import` に `--checkpoint <id>` を追加します。
 
 ```powershell

@@ -5,6 +5,7 @@ var screen := "title"
 
 func _ready() -> void:
 	var args := OS.get_cmdline_user_args()
+	$Settings/Confirm.visible = "--components" in args
 	$Open.set_meta("gua_id", "open-settings-%d" % OS.get_process_id())
 	$Open.set_meta("gua_agent_allowed_actions", ["click"])
 	$Settings/Heading.set_meta("gua_id", "settings-ready")
@@ -13,6 +14,12 @@ func _ready() -> void:
 	$Pause.pressed.connect(_pause_game)
 	if "--changed" in args:
 		$Settings.color = Color.DARK_GREEN
+	if "--background" in args:
+		RenderingServer.set_default_clear_color(Color.DARK_RED)
+	if "--overflow" in args:
+		$Settings/Confirm.text = "Confirm and apply the new configuration"
+	if "--enabled" in args:
+		$Settings/Confirm.disabled = false
 	ui.attach(self)
 	ui.update(screen)
 	if not ui.start_inspector_bridge(int(args[0])):

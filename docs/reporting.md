@@ -36,6 +36,62 @@ await queue.SendSummaryAsync(envelope.RunId, client, AuthorizeAsync, token);
 - AuthorizeAsync は保存済み本文、保存時の policyKey、CancellationToken を受け取り、Task<IAsyncDisposable?> を返します。毎回ポリシーファイルを読み直し、同意、登録先、ポリシーの一致、本文と対象 Run を検証します。許可時は読み取り用に開いたストリーム等を返します。キューは通信終了まで保持してから破棄します。拒否時は呼び出し側でストリームを閉じて null を返すと、通信前に UnauthorizedAccessException になります。
 - 再起動後は同じディレクトリを指定し、`queue.PendingSummaryIds(client.RegistrationKey)` の各 ID で SendSummaryAsync を呼びます。再試行の間隔は呼び出し側で管理します。応答喪失時は同じ ID と本文を再送するため、受信側も Run ID で重複を処理する必要があります。送信済み記録は削除しません。[再送と同意撤回のテスト](../tests/Gua.Cloud.Client.Tests/QaRunOutboxTests.cs) を参照してください。
 
+## 動画・操作履歴・Game State を保存する
+
+[QA #16](https://github.com/gua-project/gua-qa/issues/16) の追加 API は、このソースからビルドしたパッケージで利用できます。録画や公開可能な項目の選別は [Playtest #99](https://github.com/gua-project/gua-playtest/issues/99) の担当です。[受け渡し仕様と往復試験](review-contract.md)に、マニフェストの形式と実行例があります。
+
+4 文書に加えて `artifacts.json` に `playtest-video` と `playtest-timeline` を一組で登録できます。`playtest-actions` と `playtest-states` はそれぞれ任意です。保存方法は上と同じです。追加成果物がない場合は従来の検証を行い、`ReadPlaytestEvidenceAsync` は `null` を返します。
+
+~~~csharp
+var evidence = await report.ReadPlaytestEvidenceAsync(token);
+if (evidence?.Timeline is { Frames.Count: > 1 })
+{
+    var frame = evidence.AtFrame(number: 1, radiusUs: 2_000);
+    // frame.Frame.RunUs が null なら観測時刻は不明。前後の推定は行わない。
+    foreach (var action in frame.Actions)
+        Console.WriteLine($"{action.Entry.Name} {action.OffsetUs} µs");
+}
+~~~
+
+サマリーを共有する場合は、上の `PrepareSummary` の代わりに `await queue.PreparePlaytestSummaryAsync(summary, client.RegistrationKey, policyKey, token)` を使います。呼び出し元が検証した v1 サマリーの Run、Scenario、版、ビルドと環境を追加成果物と照合し、本文を固定します。CLI は 4 文書のマニフェストを使う場合に `report` を `null` とします。`SendSummaryAsync` は添付を転送しません。
+
+## 添付の共有許可
+
+Cloud 受信側の対応後に利用します。利用者の同意を確認し、秘密・個人情報や公開対象外の情報がないことをファイルごとに確認します。承認済みの項目だけを `PlaytestApproval` に渡します。`policyKey` はこの同意の版を識別する非秘密の値です。
+
+~~~csharp
+// approved は人が確認した IReadOnlyList<PlaytestApproval>。
+await queue.PrepareReviewedPlaytestAsync(envelope.RunId, client.RegistrationKey,
+    policyKey, approved, token);
+// 再起動後も同じキュー、登録先、許可を使う。Prepare は繰り返さない。
+foreach (var id in queue.PendingPlaytestEvidenceIds(client.RegistrationKey))
+    await queue.SendPlaytestEvidenceAsync(id, client, AuthorizeEvidenceAsync, token);
+~~~
+
+`AuthorizeEvidenceAsync(PlaytestSharingRequest request, CancellationToken token)` は現在の登録先、Run と Scenario、許可の版、承認した項目すべてを照合し、`Task<IAsyncDisposable?>` を返します。各ファイルの送信前と最後の関連付け前に呼ばれます。設定と許可を保持するオブジェクトを返し、拒否時は `null` を返してください。許可の変更や撤回で残りの送信を中断できます。すでに受信したファイルの削除は Cloud の保持・削除規則に従います。
+
+CLI では次の例のような JSON を Runner が管理するディレクトリに保存し、[`--playtest-approval`](cli.ja.md#playtest-の録画と履歴を選んで共有する) に渡します。`stateDirectory/runs` の外に置き、アダプターやゲームから書き換えられないようにします。例は録画なしで操作履歴だけを承認した場合です。`cloud` は設定の登録先と一致させ、`artifacts` には確認したファイルの実際の ID、バイト数、SHA-256 を指定します。許可ファイルは 16 KiB 以内です。
+
+~~~json
+{
+  "schemaVersion": 1,
+  "runId": "scenario-1",
+  "cloud": { "origin": "https://cloud.example/", "project": "demo", "runnerId": "desktop" },
+  "policyKey": "review-2026-01",
+  "reviewedForSecrets": true,
+  "artifacts": [
+    {
+      "kind": "playtest-actions",
+      "artifactId": "b1ee363c-82df-4162-9d0f-a37d47e55afc",
+      "bytes": 512,
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  ]
+}
+~~~
+
+録画がある場合は履歴にも索引の参照が入るため、共有する組には必ず動画と索引の両方を含めます。追加の履歴は省略できます。添付の承認は Run ごとに一度だけ保存します。未承認の項目を後から自動追加しません。`transfer.json` はサマリーの状態です。添付は `playtest-evidence-outbox` で別に管理し、送信済み ID を再利用します。期限切れ、容量超過、キャンセルや通信失敗でも Playtest の結果は書き換えません。
+
 ## 切り替え
 
 QA CLI は従来の run-outbox とロック、送信済み記録を引き継ぎます。旧版と新版を同時に起動しないでください。Playtest の旧キューは次の手順で扱います。

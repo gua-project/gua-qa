@@ -2,6 +2,9 @@ using System.Diagnostics;
 using System.Net.WebSockets;
 using System.Security.Cryptography;
 using System.Text.Json;
+using Gua.Core;
+using Gua.Reporting;
+using SettingsVisual;
 using Gua.Testing;
 using Gua.Testing.Godot;
 using Gua.Testing.Visual;
@@ -13,8 +16,9 @@ var runId = Required("GUA_QA_RUN_ID");
 var images = Path.Combine(output, "visual");
 var plan = JsonSerializer.Deserialize<Point[]>(File.ReadAllText(Required("GUA_QA_VISUAL_PLAN")),
     new JsonSerializerOptions(JsonSerializerDefaults.Web)) ?? throw new InvalidDataException("Missing visual plan.");
-if (!plan.Select(p => p.Id).SequenceEqual(["title", "settings-open", "pause-menu"]))
-    throw new InvalidDataException("The profile must declare title, settings-open and pause-menu in scenario order.");
+if (plan.Length < 3 || plan[0].Id != "title" || plan[1].Id != "settings-open" || plan[^1].Id != "pause-menu" ||
+    plan.Skip(2).SkipLast(1).Any(p => p.Target == null))
+    throw new InvalidDataException("Declare title, settings-open, optional settings components and pause-menu in order.");
 var active = plan[0];
 string stage = "unreachable";
 var artifacts = new Dictionary<string, object>();
@@ -53,14 +57,28 @@ try
                 break;
         }
         stage = "capture_failed";
-        var ready = context.GetContextStatus();
-        var frame = context.CaptureScreenshot(timeout, afterFrameSequence: ready.FrameSequence);
-        if (frame.SessionEpoch != ready.SessionEpoch || frame.FrameSequence <= ready.FrameSequence)
-            throw new InvalidOperationException("The capture did not follow the checkpoint.");
         var destination = Path.Combine(images, "check-" + point.Id);
+        using var component = point.Target == null ? null : new GuaContext();
+        VisualCapture? capture = null;
+        if (point.Target is {} target)
+        {
+            var (crop, png) = ComponentCapture.Capture(context, target, point.FrameWidth, point.FrameHeight,
+                point.Viewport, timeout);
+            // Visual 1.5 reads the screenshot from a context. Give it only the
+            // crop from this live frame, never the remote's full screenshot.
+            component!.SetScreenshot("data:image/png;base64," + Convert.ToBase64String(png), crop.Width, crop.Height);
+            capture = new(target.Id, target.State, point.FrameWidth, point.FrameHeight, crop);
+        }
+        else
+        {
+            var ready = context.GetContextStatus();
+            var frame = context.CaptureScreenshot(timeout, afterFrameSequence: ready.FrameSequence);
+            if (frame.SessionEpoch != ready.SessionEpoch || frame.FrameSequence <= ready.FrameSequence)
+                throw new InvalidOperationException("The capture did not follow the checkpoint.");
+        }
         try
         {
-            await GuaVisualAssertions.ExpectScreenshotAsync(context, point.Name, new()
+            await GuaVisualAssertions.ExpectScreenshotAsync((IGuaContext?)component ?? context, point.Name, new()
             {
                 BaselineDirectory = Required("GUA_QA_BASELINE_DIRECTORY"),
                 BaselineVariant = point.Variant, FailureDirectory = destination
@@ -70,12 +88,15 @@ try
         {
             exit = 1;
         }
+        if (capture != null) await WriteCapture(destination, capture);
         await RecordArtifacts(destination);
     }
 }
 catch (Exception e)
 {
     var directory = Directory.CreateDirectory(Path.Combine(images, "check-" + active.Id));
+    if (active.Target is {} target && e is TargetException failure)
+        await WriteCapture(directory.FullName, new(target.Id, target.State, active.FrameWidth, active.FrameHeight, Failure: failure.Message));
     await File.WriteAllTextAsync(Path.Combine(directory.FullName, stage + ".txt"), e.Message);
     await RecordArtifacts(directory.FullName);
     Console.Error.WriteLine(e.Message);
@@ -83,12 +104,15 @@ catch (Exception e)
 }
 return exit;
 
+static Task WriteCapture(string directory, VisualCapture capture) =>
+    File.WriteAllBytesAsync(Path.Combine(directory, "target.json"), JsonSerializer.SerializeToUtf8Bytes(capture, JsonSerializerOptions.Web));
+
 async Task RecordArtifacts(string directory)
 {
     foreach (string file in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
     {
         // Godot includes color metadata. Review and hash a lossless, pixels-only PNG.
-        if (Path.GetFileName(file) is "actual.png" or "expected.png")
+        if (Path.GetFileName(file) == "actual.png" || active.Target == null && Path.GetFileName(file) == "expected.png")
         {
             var pixels = StbImageSharp.ImageResult.FromMemory(await File.ReadAllBytesAsync(file),
                 StbImageSharp.ColorComponents.RedGreenBlueAlpha);
@@ -119,4 +143,5 @@ static bool ComparisonCompleted(string directory)
         "baseline_missing" or "dimension_mismatch" or "pixel_difference";
 }
 
-internal sealed record Point(string Id, string Name, string Variant);
+internal sealed record Point(string Id, string Name, string Variant, VisualTarget? Target = null, int FrameWidth = 0,
+    int FrameHeight = 0, VisualViewport? Viewport = null);

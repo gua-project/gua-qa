@@ -10,13 +10,19 @@ public sealed class ArtifactOutbox(string stateDirectory, RunnerCloudClient clie
     // Runner-owned storage, outside the directory given to the product adapter.
     private string Queue => Path.Combine(stateDirectory, "artifact-outbox", client.RegistrationKey);
 
-    private sealed record Approval(string RunId, string Kind, string Sha256)
+    private sealed record Approval(string RunId, string Kind, string Sha256, string? Checkpoint = null, string? Role = null)
     {
         public string Key()
         {
             if (!Regex.IsMatch(RunId, @"\A[A-Za-z0-9][A-Za-z0-9_-]{0,127}\z") ||
                 !Regex.IsMatch(Sha256, @"\A[0-9a-f]{64}\z")) throw new InvalidDataException("Invalid artifact approval.");
             _ = ArtifactContent.MaxBytes(Kind);
+            if (Checkpoint != null || Role != null)
+            {
+                if (Kind != "image" || Checkpoint == null || !Regex.IsMatch(Checkpoint, @"\A[A-Za-z0-9_-]{1,128}\z") ||
+                    Role is not ("actual" or "expected" or "diff")) throw new InvalidDataException("Invalid Visual approval.");
+                return "visual-" + Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(this)));
+            }
             return RunId + "." + Kind + "." + Sha256;
         }
     }
@@ -40,9 +46,15 @@ public sealed class ArtifactOutbox(string stateDirectory, RunnerCloudClient clie
         return ids.ToArray();
     }
 
-    public async Task<string> SendReviewedAsync(string runId, string kind, string sha256, CancellationToken token = default)
+    public Task<string> SendReviewedAsync(string runId, string kind, string sha256, CancellationToken token = default) =>
+        SendAsync(new(runId, kind, sha256.ToLowerInvariant()), token);
+
+    public Task<string> SendReviewedVisualAsync(string runId, string checkpoint, string role, string sha256,
+        CancellationToken token = default) =>
+        SendAsync(new(runId, "image", sha256.ToLowerInvariant(), checkpoint, role), token);
+
+    private async Task<string> SendAsync(Approval approval, CancellationToken token)
     {
-        var approval = new Approval(runId, kind, sha256.ToLowerInvariant());
         var key = approval.Key();
         Directory.CreateDirectory(Queue);
         using var owner = Lock(key);
@@ -84,27 +96,52 @@ public sealed class ArtifactOutbox(string stateDirectory, RunnerCloudClient clie
     private FileStream Lock(string key) =>
         new(Path.Combine(Queue, key + ".lock"), FileMode.OpenOrCreate, FileAccess.Write, FileShare.None);
 
+    private static bool MatchesSubmittedCheckpoint(JsonElement body, VisualCheckpoint point)
+    {
+        if (body.GetProperty("testType").GetString() != "visual" ||
+            !body.TryGetProperty("visualCheckpoints", out var checkpoints) ||
+            checkpoints.EnumerateArray().Where(c => c.GetProperty("id").GetString() == point.Id)
+                .Take(2).ToArray() is not [var submitted]) return false;
+        var component = submitted.TryGetProperty("component", out var data)
+            ? data.Deserialize<VisualComponent>(JsonSerializerOptions.Web) : null;
+        var baseline = submitted.TryGetProperty("baselineSha256", out var sha) ? sha.GetString() : null;
+        return submitted.GetProperty("reason").GetString() == point.Reason &&
+            submitted.GetProperty("status").GetString() == point.Status &&
+            baseline == point.BaselineSha256 && component == point.Component;
+    }
+
     private async Task<byte[]> ReadApprovedAsync(Approval approval, CancellationToken token)
     {
         var report = new LocalReport(Path.Combine(stateDirectory, "runs"), approval.RunId);
-        using var envelope = report.OpenArtifact("envelope.json");
-        using var document = await JsonDocument.ParseAsync(envelope, cancellationToken: token);
-        var root = document.RootElement;
-        if (root.GetProperty("schemaVersion").GetInt32() != 1 || root.GetProperty("runId").GetString() != approval.RunId)
-            throw new InvalidDataException("Unexpected run envelope.");
-        var matches = root.GetProperty("artifacts").EnumerateArray().Where(a =>
-            a.GetProperty("runId").GetString() == approval.RunId && a.GetProperty("kind").GetString() == approval.Kind &&
-            approval.Sha256.Equals(a.GetProperty("sha256").GetString(), StringComparison.OrdinalIgnoreCase)).ToArray();
-        if (matches.Length != 1) throw new InvalidDataException("Expected one approved reference in the saved envelope.");
-        var entry = matches[0];
-        long size = entry.GetProperty("bytes").GetInt64();
-        if (size <= 0 || size > ArtifactContent.MaxBytes(approval.Kind)) throw new InvalidDataException("Invalid artifact size.");
-        using var input = report.OpenArtifact(entry.GetProperty("path").GetString() ?? throw new InvalidDataException("Missing artifact path."));
-        if (input.Length != size) throw new InvalidDataException("Artifact size changed.");
-        var bytes = new byte[(int)size];
-        await input.ReadExactlyAsync(bytes, token);
-        if (Convert.ToHexStringLower(SHA256.HashData(bytes)) != approval.Sha256)
-            throw new InvalidDataException("Artifact changed since approval.");
+        var envelope = await report.ReadEnvelopeAsync(token);
+        var matches = envelope.Artifacts.Where(a => a.RunId == approval.RunId &&
+            approval.Sha256.Equals(a.Sha256, StringComparison.OrdinalIgnoreCase));
+        if (approval.Checkpoint != null)
+        {
+            var body = new RunOutbox(stateDirectory).PreparedRun(approval.RunId, client.RegistrationKey, false);
+            var points = envelope.VisualCheckpoints?.Where(p => p.Id == approval.Checkpoint).ToArray();
+            if (envelope.TestType != "visual" || points is not [var point] ||
+                !MatchesSubmittedCheckpoint(body, point) ||
+                point.Reason is "not_run" or "capture_failed" or "unreachable")
+                throw new InvalidDataException("Expected a submitted Visual comparison.");
+            var image = approval.Role switch
+            {
+                "actual" => point.Images?.Actual,
+                "expected" => point.Images?.Expected,
+                _ => point.Images?.Diff
+            };
+            matches = matches.Where(a =>
+                (point.Images == null && point.Component == null || image == a) &&
+                (point.Component == null || a.Kind == "approved-baseline" ||
+                    a.Path.StartsWith($"visual/check-{point.Id}/", StringComparison.Ordinal)) &&
+                (a.Kind == "image" && point.Artifacts.Contains(a) && Path.GetFileName(a.Path) == approval.Role + ".png" ||
+                 a.Kind == "approved-baseline" && approval.Role == "expected" && a == image) &&
+                (approval.Role != "expected" || approval.Sha256.Equals(point.BaselineSha256, StringComparison.OrdinalIgnoreCase)));
+        }
+        else matches = matches.Where(a => a.Kind == approval.Kind);
+        if (matches.Take(2).ToArray() is not [var entry])
+            throw new InvalidDataException("Expected one approved reference in the saved envelope.");
+        var bytes = await report.ReadVerifiedAsync(entry, ArtifactContent.MaxBytes(approval.Kind), token);
         ArtifactContent.Validate(approval.RunId, approval.Kind, bytes);
         return bytes;
     }
@@ -112,6 +149,11 @@ public sealed class ArtifactOutbox(string stateDirectory, RunnerCloudClient clie
     private async Task<string> DeliverAsync(Approval approval, byte[] bytes, string pending, string receipt, CancellationToken token)
     {
         var id = await client.UploadArtifactAsync(approval.RunId, approval.Kind, bytes, approval.Sha256, true, token);
+        if (approval.Checkpoint != null)
+        {
+            if (!Guid.TryParseExact(id, "D", out var artifact)) throw new InvalidDataException("Invalid image ID.");
+            await client.AttachVisualImageAsync(approval.RunId, approval.Checkpoint, approval.Role!, artifact, true, token);
+        }
         await WriteAsync(receipt, id, token);
         File.Delete(pending);
         return id;

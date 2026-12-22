@@ -4,6 +4,9 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Gua.Cloud.Client.Tests" />
+    <InternalsVisibleTo Include="BaselineAdapter" />
+    <ProjectReference Include="../../src/Gua.Reporting/Gua.Reporting.csproj" />
     <PackageReference Include="Gua.Testing.Godot" Version="1.5.0" />
     <PackageReference Include="StbImageSharp" Version="2.30.15" />
     <PackageReference Include="StbImageWriteSharp" Version="1.16.7" />
