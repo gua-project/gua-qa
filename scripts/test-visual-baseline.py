@@ -166,7 +166,13 @@ with tempfile.TemporaryDirectory(prefix="gua-visual-") as temp:
                         dest / "run-outbox" / (changed_run.name + ".json"))
         # Preserve this synthetic comparison so the Worker test can import a
         # new button baseline, disconnect and rerun with the same full screen.
-        shutil.copytree(runs.parent / "baselines", dest / "baselines")
+        # The hash directory and approval filename can exceed MAX_PATH even
+        # when the export root itself is short. Keep ordinary paths in JSON.
+        baseline_dir = dest / "baselines"
+        if os.name == "nt" and not str(baseline_dir).startswith("\\\\?\\"):
+            path = str(baseline_dir)
+            baseline_dir = Path("\\\\?\\" + ("UNC\\" + path[2:] if path.startswith("\\\\") else path))
+        shutil.copytree(runs.parent / "baselines", baseline_dir)
         shutil.copyfile(actual, dest / "capture.png")
         offline = json.loads(config.read_bytes())
         offline["stateDirectory"] = str(dest)
