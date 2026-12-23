@@ -99,6 +99,12 @@ with tempfile.TemporaryDirectory(prefix="settings-visual-") as temp:
         invalid = failure["visualCheckpoints"][4]
         assert invalid["component"]["failure"] == "target_state_mismatch"
         assert all(a["kind"] != "image" for a in invalid["artifacts"])
+        # Stable geometry alone is insufficient. The moving label also lies
+        # within the menu, the first component in the plan.
+        unstable = variation("--animate-confirm", [same, diff, "capture_failed", "not_run", "not_run", "not_run"])
+        menu = unstable["visualCheckpoints"][2]
+        assert menu["component"]["failure"] == "target_unstable" and "images" not in menu
+        assert not list((runs / unstable["runId"] / "visual/check-menu").rglob("*.png"))
         desktop["test"]["scenario"]["checkpoints"][4]["target"]["state"] = "normal"
         config.write_text(json.dumps(settings), encoding="utf-8")
         assert subprocess.run([*cli, "baseline", "approve", *profile, "--run", first["runId"],

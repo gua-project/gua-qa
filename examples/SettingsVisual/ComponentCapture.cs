@@ -61,20 +61,27 @@ internal static class ComponentCapture
         var watch = Stopwatch.StartNew();
         var start = context.GetContextStatus();
         var previous = LocateNow();
-        int stable = 1;
+        byte[]? candidate = null;
         while (watch.Elapsed < timeout)
         {
             var ready = context.GetContextStatus();
-            if (ready.SessionEpoch != start.SessionEpoch) break;
-            var frame = context.CaptureScreenshot(timeout, afterFrameSequence: ready.FrameSequence);
-            if (frame.SessionEpoch != ready.SessionEpoch || frame.FrameSequence <= ready.FrameSequence ||
-                context.GetContextStatus().SessionEpoch != start.SessionEpoch) break;
+            var remaining = timeout - watch.Elapsed;
+            if (ready.SessionEpoch != start.SessionEpoch || remaining <= TimeSpan.Zero) break;
+            GuaScreenshot frame;
+            try { frame = context.CaptureScreenshot(remaining, afterFrameSequence: ready.FrameSequence); }
+            catch (GuaScreenshotException e) when (e.Error is GuaScreenshotError.Timeout or GuaScreenshotError.StaleSession)
+            { break; }
+            if (frame.SessionEpoch != ready.SessionEpoch || frame.FrameSequence <= ready.FrameSequence) break;
             if (frame.Width != frameWidth || frame.Height != frameHeight)
                 throw new TargetException("target_size_mismatch");
             var current = LocateNow();
-            stable = current == previous ? stable + 1 : 1;
+            if (context.GetContextStatus().SessionEpoch != start.SessionEpoch) break;
+            // Geometry alone can settle before the label or fade does. Compare
+            // two fresh crops, ignoring all pixels outside the selected region.
+            var png = current == previous ? CropPng(frame, current) : null;
+            if (png != null && png.AsSpan().SequenceEqual(candidate)) return (current, png);
+            candidate = png;
             previous = current;
-            if (stable >= 3) return (current, CropPng(frame, current));
         }
         throw new TargetException("target_unstable");
     }

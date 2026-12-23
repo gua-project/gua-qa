@@ -23,7 +23,8 @@ public sealed class LocalWorkerIntegrationTests
         }
     }
     private sealed record Fixture(string Origin, string Project, string Runner, string Registration,
-        string Job, string? AnalyticsConfig, bool VerifyLog, string? VisualState, string VideoPath, string CertificateSha256, string CommitSha, string? QaV2 = null, string? UiAssembly = null);
+        string Job, string? AnalyticsConfig, bool VerifyLog, string? VisualState, string VideoPath, string CertificateSha256, string CommitSha,
+        string? QaV2 = null, string? UiAssembly = null, string? ComponentState = null);
     private sealed class Credential(string secret) : IRunnerCredentialSource
     {
         public byte[] Read(RunnerEndpoint endpoint) => Encoding.ASCII.GetBytes(secret);
@@ -52,6 +53,23 @@ public sealed class LocalWorkerIntegrationTests
                 }, root.FullName);
             using var jobs = Connect(RunnerPermissions.WorkJobs);
             using var reports = Connect(RunnerPermissions.SubmitRuns);
+            if (f.ComponentState is {} mixed)
+            {
+                string runs = Path.Combine(mixed, "runs");
+                string id = Path.GetFileName(Directory.GetDirectories(runs).Single());
+                var envelope = await new Gua.Reporting.LocalReport(runs, id).ReadEnvelopeAsync();
+                var images = envelope.VisualCheckpoints!.Single(p => p.Id == "button").Images!;
+                var queue = new RunOutbox(mixed);
+                if (f.QaV2 != null)
+                    await Assert.ThrowsAsync<HttpRequestException>(() => queue.SendQaAsync(id, reports, false, default));
+                await queue.SendQaAsync(id, reports, f.QaV2 != null, default);
+                var outbox = new ArtifactOutbox(mixed, reports);
+                foreach (var (role, image) in new[] { ("actual", images.Actual), ("expected", images.Expected!), ("diff", images.Diff!) })
+                {
+                    var artifact = await outbox.SendReviewedVisualAsync(id, "button", role, image.Sha256);
+                    Assert.Equal(artifact, await outbox.SendReviewedVisualAsync(id, "button", role, image.Sha256));
+                }
+            }
             if (f.VisualState is {} state)
             {
                 string directory = Directory.GetDirectories(Path.Combine(state, "runs")).Single();
@@ -72,7 +90,7 @@ public sealed class LocalWorkerIntegrationTests
                             TimeSpan.FromSeconds(60), new ProfileTest(config, profileId, testProfile, reports, false).ExecuteAsync);
                         var outcome = await definition.Prepare(assignment)!(new(assignment, runId), CancellationToken.None);
                         Assert.Equal(profileId == "ui" ? 0 : 1, outcome.ExitCode);
-                        Assert.Equal(runId, outcome.RegisteredRunId);
+                        Assert.Equal(profileId == "ui" ? runId : null, outcome.RegisteredRunId);
                         if (profileId == "visual") directory = Path.Combine(state, "runs", runId);
                     }
                 }
@@ -87,6 +105,9 @@ public sealed class LocalWorkerIntegrationTests
                     a.GetProperty("kind").GetString() == "image" && a.GetProperty("path").GetString()!.EndsWith("/actual.png"));
                 string actualDigest = actual.GetProperty("sha256").GetString()!;
                 string actualId = await outbox.SendReviewedAsync(Path.GetFileName(directory), "image", actualDigest);
+                // A legacy single-screen Run freezes its artifact IDs on first submission.
+                if (f.AnalyticsConfig != null)
+                    await new RunOutbox(state).SendQaAsync(Path.GetFileName(directory), reports, false, default);
                 await File.WriteAllBytesAsync(Path.Combine(state, "actual-receipt.json"),
                     JsonSerializer.SerializeToUtf8Bytes(new { artifact = actualId, sha256 = actualDigest }));
                 await File.WriteAllBytesAsync(Path.Combine(state, "image-receipt.json"), JsonSerializer.SerializeToUtf8Bytes(new { id, sha256 }));

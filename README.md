@@ -85,4 +85,4 @@ gua-qa listen --config "$HOME/GuaQA/gua-qa.json"
 
 Screenshots stay local until you share them. To include images in a run, [review and upload them before publishing the run](https://github.com/gua-project/gua-qa/blob/main/docs/cli.md#review-artifacts-before-publishing-a-run).
 
-Build from source to try [button and menu comparisons](docs/cli.md#compare-buttons-and-menus-in-the-same-run) and [Playtest recording and history validation](docs/reporting.md) locally. See the [proposed receiver contract](docs/review-contract.md) before enabling the new Cloud features.
+Build from source to try [button and menu comparisons](docs/cli.md#compare-buttons-and-menus-in-the-same-run) and [Playtest recording and history validation](docs/reporting.md) locally. Check [receiver compatibility](docs/review-contract.md) before enabling the new Cloud features.

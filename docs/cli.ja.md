@@ -78,7 +78,7 @@ Git の `repository` には、ローカルリポジトリの絶対パスまた�
 
 ### 成果物を確認してから Run を公開する
 
-画像などの Cloud ID を Run 本文に含めたい場合は、UI・Visual を `output: "local"` で手動実行します。成果物を確認した後、同じ `stateDirectory` と Cloud の接続設定を使って次の順に送ります。
+画像などの Cloud ID を Run 本文に含めたい場合は、UI・Visual を `output: "local"` で手動実行します。成果物を確認した後、同じ `stateDirectory` と Cloud の接続設定を使って次の順に送ります。[部品画像](#ボタンとメニューを同じ-run-で比較する)は先に Run を登録してから、チェックポイントと用途を指定して共有します。
 
 ```powershell
 gua-qa artifacts send --config ./gua-qa.json --run <runId> --kind image --reviewed-sha256 <digest>
@@ -278,12 +278,23 @@ gua-qa artifacts retry --config ./gua-qa.json
 
 [サンプルアダプター](../examples/SettingsVisual/ComponentCapture.cs)は、表示状態と矩形の安定を確認し、描画済み画像をメモリ上で切り出します。矩形内の重なりは写ります。部品の取得に失敗したときに全画面で代用しません。`envelope.json` の `visualCheckpoints[]` には `component.crop` または `component.failure`、取得できた画像の `images.actual/expected/diff` を保存します。`target` のないシナリオは従来の形式です。
 
-部品の比較にも `baseline approve --checkpoint <id>` が使えます。比較名は `component.baselineName` を確認してください。`python scripts/test-settings-visual.py --godot <Godot本体> --addon <addons/gua> --components` で背景差分、文字のはみ出し、状態違いを確認できます。部品情報を受け取れる Cloud が用意されるまでは `output: "local"` のまま利用してください。[アダプターと Cloud の契約案](review-contract.md)に失敗理由と送信例を記載しています。
+部品を含む Run では、CLI が `result.json` と同じ場所に `visual-review.html` を作ります。ブラウザーで開くと、オフラインで全画面と部品の基準画像・実測画像・差分を見比べられます。画像を選ぶと元の PNG を開き、下の「SHA-256」でハッシュを確認できます。ローカルの基準画像は `baseline approve --checkpoint <id>` で承認します。
+
+Cloud で共有する場合は、先に[受信側の対応](review-contract.md#run-v2-の追加情報)を確認してください。`output: "local"` で実行した場合は次の 1 行目で Run を登録します。2 行目は、決定ボタンの実測画像を開き、共有してよい内容とハッシュを確認した後に実行します。
+
+```powershell
+gua-qa runs send --config ./gua-qa.json --run <runId>
+gua-qa artifacts send --config ./gua-qa.json --run <runId> --checkpoint confirm --role actual --reviewed-sha256 <sha256>
+```
+
+基準画像と差分画像は必要なものだけ `expected`、`diff` として個別に共有します。分析ログの「レビュー」で対象画像を選び、画像内をドラッグしてコメントを残せます。基準画像の承認は「Visual」で別に行います。
+
+`python scripts/test-settings-visual.py --godot <Godot本体> --addon <addons/gua> --components` で動く背景、文字のはみ出し、状態違い、描画が安定しない場合を検証できます。
 
 ### Cloud でレビューした基準画像を取り込む
 
-1. 実測画像 `actual.png` を開いて確認します。[ローカル実行後に画像、Run の順で送信](#成果物を確認してから-run-を公開する)するか、送信済み Run に上記の `artifacts send --checkpoint` で画像を関連付けます。
-2. 管理者または開発者として「分析ログ」→「Visual」で Run 詳細を開き、実測画像の「この画像を基準画像として確認・承認」を選びます。画像・寸法・元コミット・基準ブランチを確認し、プロファイルと同じ基準画像名（全画面シナリオはチェックポイント ID、部品は `component.baselineName`）と環境名を指定して承認します。
+1. 実測画像 `actual.png` を開いて確認します。チェックポイントがあれば送信済み Run に上記の `artifacts send --checkpoint` で画像を関連付けます。単画面の場合は[画像、Run の順で送信](#成果物を確認してから-run-を公開する)できます。
+2. 管理者または開発者として「分析ログ」→「Visual」で Run 詳細を開き、実測画像の「この画像を基準画像として確認・承認」を選びます。画像・寸法・元コミット・基準ブランチを確認して承認します。部品の場合、基準画像名 `component.baselineName` と環境名は登録済みの値に固定されます。全画面はプロファイルに合わせて基準画像名（シナリオの場合はチェックポイント ID）と環境名を指定します。
 3. 「現在の承認記録を保存」で QA 用の `approval.json` を取得し、画像を `baseline.png` として保存します。同じ Cloud プロジェクトを設定した Runner で次のコマンドを実行します。シナリオの場合は `baseline import` に `--checkpoint <id>` を追加します。
 
 ```powershell

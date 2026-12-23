@@ -86,8 +86,12 @@ try {
   const analytics = browserReview || process.argv.slice(4).includes("--analytics");
   const baselines = analytics || process.argv.slice(4).includes("--baselines");
   const visualState = baselines || process.argv.slice(4).includes("--images") ? join(dir, "visual") : null;
-  if (visualState) execFileSync("python", ["scripts/test-visual-baseline.py", "--export-diff-state", visualState],
+  const componentState = process.argv.slice(4).includes("--components") ? join(dir, "components") : null;
+  if (visualState || componentState) execFileSync("python", ["scripts/test-visual-baseline.py",
+    ...(visualState ? ["--export-diff-state", visualState] : []),
+    ...(componentState ? ["--export-component-state", componentState] : [])],
     { cwd: qa, stdio: "inherit" });
+  const componentId = componentState && readdirSync(join(componentState, "runs"))[0];
   let analyticsConfig = null;
   if (analytics) {
     const configDir = join(dir, "analytics-config");
@@ -99,7 +103,7 @@ try {
     const [seed] = readdirSync(join(visualState, "runs"));
     const seedDir = join(visualState, "runs", seed);
     const actual = JSON.parse(readFileSync(join(seedDir, "envelope.json"), "utf8")).artifacts.find(a => a.path.endsWith("/actual.png"));
-    const visual = { ...ui, test: { type: "visual", executable: join(settings.productRoot, ui.source.entryPoint),
+    const visual = { ...ui, output: "local", test: { type: "visual", executable: join(settings.productRoot, ui.source.entryPoint),
       arguments: [join(qa, "tests/fixtures/BaselineAdapter/bin/Release/net10.0/BaselineAdapter.dll"), join(seedDir, actual.path)],
       baseline: { name: "menu", environment: "test-renderer", width: 1, height: 1 } } };
     writeFileSync(analyticsConfig, JSON.stringify({ ...settings, stateDirectory: visualState, profiles: { ui, visual },
@@ -112,6 +116,7 @@ try {
   }
   const fixture = join(dir, "registration.json");
   writeFileSync(fixture, JSON.stringify({ Origin: origin, Project: project.id, Runner: runner.id, Registration: runner.credential,
+    ComponentState: componentState,
     Job: job.jobId, QaV2: qaV2, UiAssembly: uiAssembly, AnalyticsConfig: analyticsConfig, VerifyLog: process.argv.slice(4).includes("--logs"), VisualState: visualState, VideoPath: join(cloud, "cloud/fixtures/one-frame.mp4"), CertificateSha256: new X509Certificate(readFileSync(cert)).fingerprint256.replaceAll(":", ""), CommitSha: commitSha }),
     { mode: 0o600 });
   const child = spawn("dotnet", ["test", "tests/Gua.Cloud.Client.Tests", "-c", "Release", "--filter", "FullyQualifiedName~LocalWorkerIntegrationTests"],
@@ -137,11 +142,11 @@ try {
       assert.equal((await worker.fetch(history)).status, 401);
       const { items } = await (await worker.fetch(history, { headers: member })).json();
       const ui = items.filter(r => r.testType === "ui");
-      const visual = items.filter(r => r.testType === "visual");
+      const visual = items.filter(r => r.testType === "visual" && r.runId !== componentId);
       assert.equal(ui.length, 1);
-      assert.equal(ui[0].status, "Passed");
+      assert.equal(ui[0].status, "passed");
       assert.equal(visual.length, 1);
-      assert.equal(visual[0].status, "Failed");
+      assert.equal(visual[0].status, "failed");
       assert.equal(visual[0].commit, null);
       const images = await (await worker.fetch(history + "/" + visual[0].runId + "/images", { headers: member })).json();
       const diff = JSON.parse(readFileSync(join(visualState, "image-receipt.json"), "utf8"));
@@ -162,7 +167,7 @@ try {
     await post(path, approval, member, 200);
     await db.prepare("UPDATE artifacts SET expires=unixepoch()-1 WHERE id=?").bind(source.artifact).run();
     assert.equal((await worker.fetch(url)).status, 401);
-    const record = await (await worker.fetch(url, { headers: member })).json();
+    const record = await (await worker.fetch(url + "?format=qa", { headers: member })).json();
     assert.equal(record.artifact, source.artifact);
     assert.equal(record.approvedBy, account);
     assert.equal(record.sha256, source.sha256);
@@ -200,10 +205,58 @@ try {
   assert.equal(attempts.results.length, 1);
   assert.equal(attempts.results[0].outcome, "CliExit0");
   const runs = await db.prepare("SELECT run_id,metadata FROM external_runs WHERE project=? AND runner_id=?").bind(project.id,runner.id).all();
-  assert.equal(runs.results.length, qaV2 ? 2 : analytics ? 3 : 1);
+  if (componentId) {
+    const local = JSON.parse(readFileSync(join(componentState, "runs", componentId, "envelope.json")));
+    const run = JSON.parse(runs.results.find(r => r.run_id === componentId).metadata);
+    assert.deepEqual(run.artifacts, []);
+    assert.deepEqual(run.visualCheckpoints[1].component, local.visualCheckpoints[1].component);
+    if (qaV2) {
+      const posts = submissions.get(componentId);
+      assert.equal(posts.length, 2);
+      assert.deepEqual(posts[0], posts[1]);
+    }
+    const url = origin + "/api/v1/projects/" + project.id + "/reviews/" + componentId;
+    const review = await (await worker.fetch(url, { headers: member })).json();
+    assert.deepEqual(review.images.map(i => i.role).sort(), ["actual", "diff", "expected"]);
+    for (const image of review.images) {
+      assert.equal(image.checkpoint, "button");
+      assert.equal(image.component.targetId, "ok");
+      assert.equal(image.component.state, "disabled");
+      assert.equal(image.sha256, local.visualCheckpoints[1].images[image.role].sha256);
+    }
+    // Import the Worker's approval through the real CLI, then disconnect.
+    const { baselineName: name, environment, target: { width, height } } = local.visualCheckpoints[1].component;
+    const { artifact, sha256 } = review.images.find(i => i.role === "actual");
+    const path = "projects/" + project.id + "/baselines";
+    const approval = [origin + "/api/v1", path, name, environment, width, height].join("/");
+    assert.equal((await worker.fetch(approval, { headers: member })).status, 404);
+    await post(path, { name, environment, width, height, artifact, sha256 }, member, 200);
+    const receipt = join(componentState, "approval.json");
+    const record = await (await worker.fetch(approval + "?format=qa", { headers: member })).json();
+    assert.equal(record.runId, componentId);
+    writeFileSync(receipt, JSON.stringify(record));
+    const config = join(componentState, "gua-qa.json");
+    const offline = readFileSync(config);
+    writeFileSync(config, JSON.stringify({ ...JSON.parse(offline), cloud: { origin, project: project.id, runnerId: runner.id } }));
+    const cli = join(qa, "src/Gua.QA.Cli/bin/Release/net10.0/Gua.QA.Cli.dll");
+    const profile = ["--config", config, "--profile", "desktop"];
+    const png = join(componentState, "runs", componentId, local.visualCheckpoints[1].images.actual.path);
+    execFileSync("dotnet", [cli, "baseline", "import", ...profile, "--png", png, "--approval", receipt, "--checkpoint", "button"],
+      { stdio: "inherit" });
+    writeFileSync(config, offline);
+    const replay = spawn("dotnet", [cli, "run", ...profile], { stdio: "inherit", windowsHide: true });
+    assert.equal((await once(replay, "close"))[0], 1);
+    const next = readdirSync(join(componentState, "runs")).find(id => id !== componentId);
+    const result = JSON.parse(readFileSync(join(componentState, "runs", next, "envelope.json")));
+    assert.deepEqual(result.visualCheckpoints.map(p => p.reason), ["pixel_difference", "matched"]);
+    assert.equal(result.visualCheckpoints[1].baselineSha256, sha256);
+    console.log("Verified reviewed roles and offline component approval without sharing or updating the full screen.");
+  }
+  const regularRuns = runs.results.filter(r => r.run_id !== componentId);
+  assert.equal(regularRuns.length, qaV2 ? 2 : analytics ? 3 : 1);
   assert.equal(runs.results.filter(row => row.run_id === attempts.results[0].run_id).length, 1);
   if (qaV2) {
-    for (const row of runs.results) {
+    for (const row of regularRuns) {
       const run = JSON.parse(row.metadata);
       assert.equal(run.schemaVersion, 2);
       assert.equal(run.testType, qaV2);

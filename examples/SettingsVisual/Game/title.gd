@@ -2,6 +2,8 @@ extends Control
 
 var ui := preload("res://addons/gua/gua_auto_adapter.gd").new()
 var screen := "title"
+var moving_background := false
+var moving_label := false
 
 func _ready() -> void:
 	var args := OS.get_cmdline_user_args()
@@ -14,8 +16,8 @@ func _ready() -> void:
 	$Pause.pressed.connect(_pause_game)
 	if "--changed" in args:
 		$Settings.color = Color.DARK_GREEN
-	if "--background" in args:
-		RenderingServer.set_default_clear_color(Color.DARK_RED)
+	moving_background = "--background" in args
+	moving_label = "--animate-confirm" in args
 	if "--overflow" in args:
 		$Settings/Confirm.text = "Confirm and apply the new configuration"
 	if "--enabled" in args:
@@ -49,6 +51,14 @@ func _pause_game() -> void:
 	$PauseMenu.show()
 
 func _process(_delta: float) -> void:
+	# Vary the color every frame without changing any UI bounds.
+	if moving_background or moving_label:
+		var frame := Engine.get_process_frames()
+		var tint := Color(1, float(frame % 32) / 32, float((frame >> 5) % 32) / 32)
+		if moving_background:
+			RenderingServer.set_default_clear_color(tint)
+		if moving_label:
+			$Settings/Confirm.modulate = tint
 	ui.update(screen)
 
 func _exit_tree() -> void:

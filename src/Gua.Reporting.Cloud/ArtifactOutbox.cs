@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -114,6 +115,7 @@ public sealed class ArtifactOutbox(string stateDirectory, RunnerCloudClient clie
     {
         var report = new LocalReport(Path.Combine(stateDirectory, "runs"), approval.RunId);
         var envelope = await report.ReadEnvelopeAsync(token);
+        VisualComponent? component = null;
         var matches = envelope.Artifacts.Where(a => a.RunId == approval.RunId &&
             approval.Sha256.Equals(a.Sha256, StringComparison.OrdinalIgnoreCase));
         if (approval.Checkpoint != null)
@@ -124,6 +126,7 @@ public sealed class ArtifactOutbox(string stateDirectory, RunnerCloudClient clie
                 !MatchesSubmittedCheckpoint(body, point) ||
                 point.Reason is "not_run" or "capture_failed" or "unreachable")
                 throw new InvalidDataException("Expected a submitted Visual comparison.");
+            component = point.Component;
             var image = approval.Role switch
             {
                 "actual" => point.Images?.Actual,
@@ -146,8 +149,22 @@ public sealed class ArtifactOutbox(string stateDirectory, RunnerCloudClient clie
         else matches = matches.Where(a => a.Kind == approval.Kind);
         if (matches.Take(2).ToArray() is not [var entry])
             throw new InvalidDataException("Expected one approved reference in the saved envelope.");
+        if (approval.Checkpoint == null && approval.Kind == "image" && envelope.VisualCheckpoints?.Any(p =>
+            p.Component != null && p.Artifacts.Contains(entry)) == true)
+            throw new InvalidDataException("Share a component image with its checkpoint and role.");
         var bytes = await report.ReadVerifiedAsync(entry, ArtifactContent.MaxBytes(approval.Kind), token);
         ArtifactContent.Validate(approval.RunId, approval.Kind, bytes);
+        if (component != null)
+        {
+            // Recheck the actual upload snapshot before even reserving storage.
+            // Reject a replaced full frame locally, before Cloud could receive it.
+            if (component.Failure != null || component.Crop is not {} crop ||
+                crop.Width != component.Target.Width || crop.Height != component.Target.Height ||
+                BinaryPrimitives.ReadInt32BigEndian(bytes.AsSpan(16)) != crop.Width ||
+                BinaryPrimitives.ReadInt32BigEndian(bytes.AsSpan(20)) != crop.Height)
+                throw new InvalidDataException("Reviewed image does not match the submitted component crop.");
+            crop.Validate(component.FrameWidth, component.FrameHeight);
+        }
         return bytes;
     }
 

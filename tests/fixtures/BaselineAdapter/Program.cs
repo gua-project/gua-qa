@@ -21,7 +21,15 @@ int exit = 0;
 if (Environment.GetEnvironmentVariable("GUA_QA_VISUAL_PLAN") is {} plan)
 {
     images = Path.Combine(output, "visual");
-    const string tree = """{"nodes":[{"id":"ok","visible":true,"enabled":false,"bounds":{"x":1,"y":0,"w":1,"h":1}}]}""";
+    const string tree = """
+        {"nodes":[
+          {"id":"ok","visible":true,"enabled":false,"bounds":{"x":1,"y":0,"w":1,"h":1}},
+          {"id":"hidden","visible":false,"enabled":false,"bounds":{"x":1,"y":0,"w":1,"h":1}},
+          {"id":"outside","visible":true,"enabled":false,"bounds":{"x":3,"y":0,"w":1,"h":1}},
+          {"id":"duplicate","visible":true,"enabled":false,"bounds":{"x":0,"y":0,"w":1,"h":1}},
+          {"id":"duplicate","visible":true,"enabled":false,"bounds":{"x":2,"y":0,"w":1,"h":1}}
+        ]}
+        """;
     foreach (var point in JsonSerializer.Deserialize<Point[]>(await File.ReadAllBytesAsync(plan), JsonSerializerOptions.Web)!)
     {
         var folder = Directory.CreateDirectory(Path.Combine(images, "check-" + point.Id)).FullName;
