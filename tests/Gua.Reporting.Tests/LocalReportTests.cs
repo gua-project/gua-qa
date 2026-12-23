@@ -89,6 +89,7 @@ public sealed class LocalReportTests : IDisposable
     [InlineData("escape")]
     [InlineData("missing")]
     [InlineData("duplicate")]
+    [InlineData("other-document")]
     [InlineData("swapped")]
     public async Task PlaytestManifestBindsFourDocumentsWithoutReplacingResult(string change)
     {
@@ -98,7 +99,7 @@ public sealed class LocalReportTests : IDisposable
         foreach (var name in new[] { "run", "primary", "completion", "result" })
         {
             var path = name + ".json";
-            var bytes = JsonSerializer.SerializeToUtf8Bytes(new { runId = "run1", name });
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(new { runId = change == "other-document" && name == "primary" ? "other" : "run1", name });
             File.WriteAllBytes(FilePath(path), bytes);
             refs.Add(new("run1", "playtest-" + name, path, bytes.Length, Convert.ToHexStringLower(SHA256.HashData(bytes))));
         }

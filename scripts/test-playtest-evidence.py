@@ -36,31 +36,33 @@ def verify(folder):
 
     association = load("association")
     summary = load("summary")
-    for name in ("runId", "scenarioId", "definitionVersion", "scenarioSha256", "buildId", "environmentSha256"):
-        assert summary[name] == association["identity"][name]
-    for entry in association["artifacts"]:
-        path = received if entry["kind"] == "playtest-video" else folder / (entry["kind"] + ".json")
+    timeline = load("timeline")
+    assert timeline["video"] == association["video"]
+    assert summary["recording"]["videoSha256"] == timeline["video"]["sha256"]
+    for name in ("runId", "scenarioId", "definitionVersion", "scenarioSha256", "buildId"):
+        assert summary[name] == timeline[name]
+    for kind in ("video", "timeline"):
+        entry = association[kind]
+        path = received if kind == "video" else folder / "timeline.json"
         assert path.stat().st_size == entry["bytes"]
         assert hashlib.sha256(path.read_bytes()).hexdigest() == entry["sha256"]
     probe = json.loads(subprocess.check_output([
         "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
         "stream=width,height,time_base:frame=pts", "-of", "json", received
     ]))
-    timeline = load("playtest-timeline")
     stream, = probe["streams"]
-    assert stream["time_base"] == f'{timeline["timeBaseNumerator"]}/{timeline["timeBaseDenominator"]}'
+    assert stream["time_base"] == "1/1000"
     assert (stream["width"], stream["height"]) == (timeline["width"], timeline["height"])
     frames = timeline["frames"]
-    assert [f["pts"] for f in probe["frames"]] == [f["pts"] for f in frames] == [0, 40, 120, 160]
-    assert [f["number"] for f in frames] == list(range(4))
+    assert [f["pts"] for f in probe["frames"]] == [f["ptsUs"] / 1000 for f in frames] == [f["mediaUs"] / 1000 for f in frames] == [0, 40, 120, 160]
+    assert [f["frame"] for f in frames] == list(range(4))
     decoded = subprocess.check_output(["ffmpeg", "-v", "error", "-i", received, "-fps_mode", "passthrough",
                                        "-pix_fmt", "gray", "-f", "rawvideo", "pipe:1"])
     assert len(decoded) == len(data) and all((a > 128) == (b > 128) for a, b in zip(decoded, data))
-    assert frames[2]["gapBefore"] and frames[2]["runUs"] is None
-    action = load("playtest-actions")["entries"][0]
-    state = load("playtest-states")["entries"][0]
+    assert frames[2]["runUs"] is None
+    action, state, event = timeline["observations"]
     assert action["name"] == "open-menu" and action["runUs"] - frames[1]["runUs"] == -1400
-    assert state["values"]["menuOpen"] and state["runUs"] - frames[1]["runUs"] == 500
+    assert state["name"] == "menuOpen" and state["value"] and state["runUs"] - frames[1]["runUs"] == 500
     print("Verified VFR frame 1 (PTS 40/1000), action -1400 us, state +500 us and missing clock on frame 2.")
 
 

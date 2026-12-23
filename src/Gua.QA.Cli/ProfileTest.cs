@@ -103,6 +103,12 @@ internal sealed class ProfileTest(Settings settings, string profileId, Profile p
                 {
                     using var source = report.OpenArtifact("cloud-run.json");
                     var summary = ReadSummary(source, attempt, context.Product, exit, includeReport: false);
+                    if (profile.DeclarePlaytestRecording && (await report.ReadPlaytestEvidenceAsync(token))?.Timeline is {} timeline)
+                    {
+                        var body = System.Text.Json.Nodes.JsonObject.Create(summary)!;
+                        body["recording"] = JsonSerializer.SerializeToNode(new { status = "pending", videoSha256 = timeline.Video.Sha256 });
+                        summary = JsonSerializer.SerializeToElement(body);
+                    }
                     await outbox.PreparePlaytestSummaryAsync(summary, reporter!.RegistrationKey, profileId, token);
                     queued = true;
                     await PlaytestDelivery.SendSummaryAsync(settings, attempt.RunId, reporter, token);

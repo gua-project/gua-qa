@@ -82,6 +82,7 @@
           "maximum": 86400,
           "default": 300
         },
+        "declarePlaytestRecording": { "type": "boolean", "default": false },
         "includeRepositoryPaths": {
           "type": "boolean",
           "default": false

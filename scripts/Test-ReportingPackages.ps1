@@ -15,6 +15,7 @@ try {
     <TargetFramework>net10.0</TargetFramework>
     <OutputType>Exe</OutputType>
     <ImplicitUsings>enable</ImplicitUsings>
+    <DefineConstants Condition="'$Version' == '1.0.1'">REPORTING_1_0_1</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Gua.Reporting.Cloud" Version="[$Version]" />

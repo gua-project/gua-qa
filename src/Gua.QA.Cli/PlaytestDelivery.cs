@@ -11,7 +11,7 @@ internal static class PlaytestDelivery
         bool ReviewedForSecrets, PlaytestApproval[] Artifacts);
 
     // Re-read the Runner's policy on each attempt and keep it open for the operation.
-    private static FileStream HoldProfile(Settings initial, string profileId)
+    private static FileStream HoldProfile(Settings initial, string profileId, bool recording = true)
     {
         var path = initial.ConfigurationPath ?? throw new InvalidDataException("Missing Runner configuration.");
         var file = File.OpenRead(path);
@@ -20,7 +20,7 @@ internal static class PlaytestDelivery
             var current = Settings.Read(file);
             if (current.StateDirectory != initial.StateDirectory || current.Cloud != initial.Cloud || current.Cloud == null ||
                 !current.Profiles.TryGetValue(profileId, out var profile) || profile.Test.Type != "playtest" ||
-                profile.Output != "cloud") throw new UnauthorizedAccessException("Playtest sharing is disabled.");
+                profile.Output != "cloud" || recording && !profile.DeclarePlaytestRecording) throw new UnauthorizedAccessException("Playtest sharing is disabled.");
             return file;
         }
         catch { file.Dispose(); throw; }
@@ -28,7 +28,7 @@ internal static class PlaytestDelivery
 
     internal static Task SendSummaryAsync(Settings settings, string runId, RunnerCloudClient client, CancellationToken token) =>
         new RunOutbox(settings.StateDirectory).SendSummaryAsync(runId, client,
-            (_, profileId, _) => Task.FromResult<IAsyncDisposable?>(HoldProfile(settings, profileId)), token);
+            (body, profileId, cancellation) => Task.FromResult<IAsyncDisposable?>(HoldProfile(settings, profileId, body.TryGetProperty("recording", out _))), token);
 
     private sealed class Lease(FileStream config, FileStream approval) : IAsyncDisposable
     {

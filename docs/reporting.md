@@ -4,17 +4,17 @@
 
 ## バージョンと復元
 
-QA 1.0.0 は Reporting を単独配布していません。以下の 1.1.0 はローカル試験用の候補版です。公開版は [リリース](https://github.com/gua-project/gua-qa/releases) と [NuGet](https://www.nuget.org/packages/Gua.Reporting.Cloud) で確認し、同じ版に固定してください。[公開順](../scripts/phase1-packages.txt) は Gua.Cloud.Client、Gua.Reporting、Gua.Reporting.Cloud の順です。各版はタグ gua-qa-vX.Y.Z に従います。
+QA 1.0.0 は Reporting を単独配布していません。[1.0.1](https://github.com/gua-project/gua-qa/releases/tag/gua-qa-v1.0.1) から4文書の保存と Run キューが利用できます。録画と Checkpoint の追加 API はこのソースからビルドしてください。[公開順](../scripts/phase1-packages.txt) は Gua.Cloud.Client、Gua.Reporting、Gua.Reporting.Cloud の順です。各版はタグ gua-qa-vX.Y.Z に従います。
 
-.NET 10 SDK があれば、公開後は次の手順で試せます。ローカル保存だけなら Gua.Reporting を指定します。
+.NET 10 SDK があれば、次の手順で試せます。ローカル保存だけなら Gua.Reporting を指定します。
 
 ~~~sh
 dotnet new console -n ReportingDemo -f net10.0
 cd ReportingDemo
-dotnet add package Gua.Reporting.Cloud --version "[1.1.0]"
+dotnet add package Gua.Reporting.Cloud --version "[1.0.1]"
 ~~~
 
-[実行例](../tests/Reporting.Consumer.cs) を Program.cs として保存し、`dotnet run` で実行します。架空の4文書を作成し、保存とキュー再読込まで確認します。ネットワークに Run を送りません。
+[実行例](https://github.com/gua-project/gua-qa/blob/gua-qa-v1.0.1/tests/Reporting.Consumer.cs) を Program.cs として保存し、`dotnet run` で実行します。架空の4文書を作成し、保存とキュー再読込まで確認します。ネットワークに Run を送りません。
 
 ## 既存 Run の保存と送信
 
@@ -57,7 +57,7 @@ if (evidence?.Timeline is { Frames.Count: > 1 })
 
 ## 添付の共有許可
 
-Cloud 受信側の対応後に利用します。利用者の同意を確認し、秘密・個人情報や公開対象外の情報がないことをファイルごとに確認します。承認済みの項目だけを `PlaytestApproval` に渡します。`policyKey` はこの同意の版を識別する非秘密の値です。
+Run 登録前に動画のハッシュの共有許可を確認し、サマリーに `"recording":{"status":"pending","videoSha256":"動画のSHA-256"}` を追加します。CLI はプロファイルの `declarePlaytestRecording: true` で申告します。未申告の Run に後から動画は追加できません。利用者の同意を確認し、秘密・個人情報や公開対象外の情報がないことをファイルごとに確認します。承認済みの項目だけを `PlaytestApproval` に渡します。`policyKey` はこの同意の版を識別する非秘密の値です。
 
 ~~~csharp
 // approved は人が確認した IReadOnlyList<PlaytestApproval>。
@@ -70,7 +70,7 @@ foreach (var id in queue.PendingPlaytestEvidenceIds(client.RegistrationKey))
 
 `AuthorizeEvidenceAsync(PlaytestSharingRequest request, CancellationToken token)` は現在の登録先、Run と Scenario、許可の版、承認した項目すべてを照合し、`Task<IAsyncDisposable?>` を返します。各ファイルの送信前と最後の関連付け前に呼ばれます。設定と許可を保持するオブジェクトを返し、拒否時は `null` を返してください。許可の変更や撤回で残りの送信を中断できます。すでに受信したファイルの削除は Cloud の保持・削除規則に従います。
 
-CLI では次の例のような JSON を Runner が管理するディレクトリに保存し、[`--playtest-approval`](cli.ja.md#playtest-の録画と履歴を選んで共有する) に渡します。`stateDirectory/runs` の外に置き、アダプターやゲームから書き換えられないようにします。例は録画なしで操作履歴だけを承認した場合です。`cloud` は設定の登録先と一致させ、`artifacts` には確認したファイルの実際の ID、バイト数、SHA-256 を指定します。許可ファイルは 16 KiB 以内です。
+CLI では次の例のような JSON を Runner が管理するディレクトリに保存し、[`--playtest-approval`](cli.ja.md#playtest-の録画と履歴を選んで共有する) に渡します。`stateDirectory/runs` の外に置き、アダプターやゲームから書き換えられないようにします。例は動画と索引のみを承認した場合です。`cloud` は設定の登録先と一致させ、`artifacts` には確認したファイルの実際の ID、バイト数、SHA-256 を指定します。許可ファイルは 16 KiB 以内です。
 
 ~~~json
 {
@@ -81,7 +81,13 @@ CLI では次の例のような JSON を Runner が管理するディレクト�
   "reviewedForSecrets": true,
   "artifacts": [
     {
-      "kind": "playtest-actions",
+      "kind": "playtest-video",
+      "artifactId": "4917516a-5a51-41df-9663-6c5a10c573ec",
+      "bytes": 1697,
+      "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    {
+      "kind": "playtest-timeline",
       "artifactId": "b1ee363c-82df-4162-9d0f-a37d47e55afc",
       "bytes": 512,
       "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -91,6 +97,15 @@ CLI では次の例のような JSON を Runner が管理するディレクト�
 ~~~
 
 録画がある場合は履歴にも索引の参照が入るため、共有する組には必ず動画と索引の両方を含めます。追加の履歴は省略できます。添付の承認は Run ごとに一度だけ保存します。未承認の項目を後から自動追加しません。`transfer.json` はサマリーの状態です。添付は `playtest-evidence-outbox` で別に管理し、送信済み ID を再利用します。期限切れ、容量超過、キャンセルや通信失敗でも Playtest の結果は書き換えません。
+
+## Checkpoint をサマリーで共有する
+
+[QA #62](https://github.com/gua-project/gua-qa/issues/62) の公開 API では、Playtest が共有を許可した [PlaytestProgressV1](https://github.com/gua-project/gua-cloud/blob/2d990d66d3d119a12ae1a90da60939c849e99c2e/cloud/playtest-contract.ts) を v1 サマリーの `playtestProgress` に設定します。[宝箱 A/B/C の例](../tests/Gua.Cloud.Client.Tests/treasure-run.json) と[再送試験](../tests/Gua.Cloud.Client.Tests/PlaytestProgressTests.cs)を参照してください。QA CLI のアダプター出力から自動では取り込みません。
+
+- ローカルでは4文書に元の判定と履歴を残します。共有用データだけを `await report.ValidatePlaytestProgressAsync(progress, token)` で照合できます。この呼び出しは送信しません。
+- 共有時は Run ごとに許可された到達点を選び、定義順を維持します。表示名・説明は許可された項目だけに付けます。AI 利用や録画の許可を共有許可に流用せず、機密確認後にだけ `approvedForSharing` と `reviewedForSecrets` を true にします。条件式や objective、生の状態は含めません。
+- `PreparePlaytestSummaryAsync` で検証と保存を行い、上記の `SendSummaryAsync` で再送のたびに本文全体の同意を確認します。動画なしでも利用できます。未対応の Cloud が拒否した場合も本文を削らず、同じキューを保持します。
+- 動画を共有する場合は、承認済みサマリーの各到達回が索引にも入ります。添付の承認時にこの対応も確認します。索引には機械 ID、runUs、任意の syncKey を使い、表示名を入れません。
 
 ## 切り替え
 
@@ -102,4 +117,6 @@ QA CLI は従来の run-outbox とロック、送信済み記録を引き継ぎ�
 
 ## 検証記録
 
-Windows、.NET SDK 10.0.401、候補版 1.1.0 のローカルフィードで、空のキャッシュから Reporting.Cloud の直接参照と推移依存2件を復元し、実行例と CLI インストール試験が成功しました。Playtest ba00990 のクリックと候補試行の保存データ各1件をコピーし、両方で4参照の保存、転送失敗後の result.json のハッシュ一致、primary.json の1バイト改変の拒否を確認しました。公開後の確認は [Publish NuGet packages](https://github.com/gua-project/gua-qa/actions/workflows/nuget-publish.yml) の verify-reporting ジョブで行います。Playtest #92 には公開バージョン、この文書、成功したジョブの URL を記録してください。
+Windows、.NET SDK 10.0.401、候補版 1.1.0 のローカルフィードで、空のキャッシュから Reporting.Cloud の直接参照と推移依存2件を復元し、実行例と CLI インストール試験が成功しました。Playtest ba00990 のクリックと候補試行の保存データ各1件をコピーし、両方で4参照の保存、転送失敗後の result.json のハッシュ一致、primary.json の1バイト改変の拒否を確認しました。公開版 1.0.1 は [verify-reporting](https://github.com/gua-project/gua-qa/actions/runs/49210009763/job/151409520761) に成功しました。Windows で `./scripts/Test-ReportingPackages.ps1 -Version 1.0.1` を使い、NuGet.org から新規プロジェクトに復元し、4文書の保存とキューの再読込を再確認しました。
+
+今回の #16・#57 の検証では、Windows と .NET SDK 10.0.401 で Release テストが157件成功し、失敗は0件でした。Unity・Godot のエクスポートとローカル Worker の Job 試験はスキップしました。ローカルパッケージ 1.1.0-local.17 の新規プロジェクトでの復元・実行、合成 VFR 動画の往復、[Cloud 2d990d66](https://github.com/gua-project/gua-cloud/tree/2d990d66d3d119a12ae1a90da60939c849e99c2e) の受信スキーマ・MP4 検証関数による照合に成功しました。HTTP と R2 は模擬実装です。実 Scenario と本番 Cloud での再生確認は未実施です。

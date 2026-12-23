@@ -30,9 +30,9 @@ public sealed partial class RunnerClientTests
         string host = Path.GetFullPath(Path.Combine(RuntimeEnvironment.GetRuntimeDirectory(), "../../..",
             OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet"));
         var profile = new Profile(new Existing("game", "game", f.Identity.BuildSha256),
-            new("playtest", host, ["--list-sdks"]), device, output);
-        void Configure(string mode) => File.WriteAllBytes(config, JsonSerializer.SerializeToUtf8Bytes(
-            new Settings(1, locks.FullName, locks.FullName, new() { ["desktop"] = profile with { Output = mode } }, cloud), Settings.Json));
+            new("playtest", host, ["--list-sdks"]), device, output, DeclarePlaytestRecording: true);
+        void Configure(string mode, bool declare = true) => File.WriteAllBytes(config, JsonSerializer.SerializeToUtf8Bytes(
+            new Settings(1, locks.FullName, locks.FullName, new() { ["desktop"] = profile with { Output = mode, DeclarePlaytestRecording = declare } }, cloud), Settings.Json));
         Configure(output);
         var settings = Settings.Read(config);
         bool offline = true;
@@ -54,13 +54,14 @@ public sealed partial class RunnerClientTests
                     reservations++;
                     if (offline) throw new HttpRequestException("Offline");
                     return Json(new { state = "ready", id = Guid.NewGuid() });
-                case "playtest-evidence": associations++; return new(HttpStatusCode.Created);
+                case "recording": associations++; return new(HttpStatusCode.Created);
                 default: throw new InvalidOperationException();
             }
         });
         if (output == "cloud")
         {
             var summary = System.Text.Json.Nodes.JsonObject.Create(f.Summary)!;
+            summary.Remove("recording");
             summary["report"] = JsonSerializer.SerializeToNode(new { sha256 = f.Approvals[0].Sha256, bytes = f.Approvals[0].Bytes });
             File.WriteAllText(f.PathOf("cloud-run.json"), summary.ToJsonString());
         }
@@ -82,6 +83,8 @@ public sealed partial class RunnerClientTests
         Assert.Equal((1, 0, 0), (summaries, reservations, associations));
         Configure("local");
         offline = false;
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => PlaytestDelivery.SendSummaryAsync(settings, runId, client, default));
+        Configure("cloud", declare: false);
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => PlaytestDelivery.SendSummaryAsync(settings, runId, client, default));
         Configure("cloud");
         await PlaytestDelivery.SendSummaryAsync(settings, runId, client, default);
@@ -121,7 +124,7 @@ public sealed partial class RunnerClientTests
         Assert.Equal((2, 1, 0), (summaries, reservations, associations));
         Configure("cloud");
         await Send(true);
-        Assert.Equal((2, 5, 1), (summaries, reservations, associations));
+        Assert.Equal((2, 3, 1), (summaries, reservations, associations));
         Assert.Equal(original, File.ReadAllBytes(f.PathOf("result.json")));
         Assert.Contains("Submitted", File.ReadAllText(f.PathOf("transfer.json")));
     }
@@ -142,8 +145,13 @@ public sealed partial class RunnerClientTests
         var mismatch = JsonSerializer.Deserialize<JsonElement>(f.Summary.GetRawText().Replace("build-42", "build-43"));
         await Assert.ThrowsAsync<InvalidDataException>(() => queue.PreparePlaytestSummaryAsync(mismatch, "registration", "policy"));
         Assert.Empty(queue.PendingSummaryIds("registration"));
-        await queue.PreparePlaytestSummaryAsync(f.Summary, "registration", "policy");
-        await queue.PrepareReviewedPlaytestAsync(f.Identity.RunId, "registration", "approval", [f.Approvals[0]]);
-        Assert.Equal(f.Identity.RunId, Assert.Single(queue.PendingPlaytestEvidenceIds("registration")));
+        await Assert.ThrowsAsync<InvalidDataException>(() => queue.PreparePlaytestSummaryAsync(f.Summary, "registration", "policy"));
+        var body = System.Text.Json.Nodes.JsonObject.Create(f.Summary)!;
+        body.Remove("recording");
+        await queue.PreparePlaytestSummaryAsync(JsonSerializer.SerializeToElement(body), "registration", "policy");
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            queue.PrepareReviewedPlaytestAsync(f.Identity.RunId, "registration", "approval", [f.Approvals[0]]));
+        Assert.Empty(queue.PendingPlaytestEvidenceIds("registration"));
+        Assert.Equal(f.Identity.RunId, Assert.Single(queue.PendingSummaryIds("registration")));
     }
 }

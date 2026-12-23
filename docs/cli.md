@@ -178,7 +178,7 @@ await File.WriteAllBytesAsync(Path.Combine(outputDirectory, "shareable-log.json"
 
 For `test.type: "playtest"` with the [four-document manifest](reporting.md), QA keeps the original Playtest `result.json`. Choose `output: "local"` for offline storage or `"cloud"` to submit only the v1 summary from `cloud-run.json`. Retry an interrupted submission with `gua-qa runs retry --config ./gua-qa.json --run <runId>`.
 
-Recording and sharing require separate consent. Once the [receiver supports these attachments](review-contract.md), review each file and create a [Runner approval file](reporting.md#添付の共有許可). Use the same registration that submitted the summary. Run `send` once and use `retry` after interruption.
+Recording and sharing require separate consent. With approval to declare the video SHA-256 to a [recording-capable receiver](review-contract.md), set the profile’s `declarePlaytestRecording` to `true` before running. It defaults to `false`. The declaration cannot be added after registration. To send the recording, review each file and create a [Runner approval file](reporting.md#添付の共有許可). Use the same registration that submitted the summary. Run `send` once and use `retry` after interruption.
 
 ```powershell
 gua-qa artifacts send --config ./gua-qa.json --run <runId> --playtest-approval ./review/approval.json
