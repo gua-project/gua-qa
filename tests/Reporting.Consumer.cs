@@ -22,8 +22,12 @@ try
         null, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, "passed", 0, []));
     await report.SaveTransferAsync(TransferStatus.LocalOnly);
     var summary = JsonSerializer.SerializeToElement(new { schemaVersion = 1, runId = id });
+#if REPORTING_1_0_1
+    new RunOutbox(state.FullName).PrepareSummary(summary, "fixture", "policy-1");
+#else
     if (await report.ReadPlaytestEvidenceAsync() != null) throw new InvalidDataException("Unexpected media.");
     await new RunOutbox(state.FullName).PreparePlaytestSummaryAsync(summary, "fixture", "policy-1");
+#endif
     if (new RunOutbox(state.FullName).PendingSummaryIds("fixture").Single() != id)
         throw new InvalidDataException("Lost queued summary.");
     Console.WriteLine("Reporting consumer passed.");

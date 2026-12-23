@@ -1,6 +1,6 @@
 # 部品画像と Playtest 関連成果物の受け渡し
 
-[QA #60](https://github.com/gua-project/gua-qa/issues/60) の部品画像と [QA #16](https://github.com/gua-project/gua-qa/issues/16) の Playtest の送信仕様です。部品画像は対応する Cloud Worker とローカルで結合試験できます。Playtest の追加 JSON 種別と関連付け API は提案段階のため、受信側の対応前に Playtest の添付を送らないでください。
+[QA #60](https://github.com/gua-project/gua-qa/issues/60) の部品画像と [QA #16](https://github.com/gua-project/gua-qa/issues/16) の Playtest の送信仕様です。部品画像は対応する Cloud Worker とローカルで結合試験できます。Playtest は [Cloud の録画契約](https://github.com/gua-project/gua-cloud/blob/2d990d66d3d119a12ae1a90da60939c849e99c2e/docs/reviews.md) に従います。
 
 ## 部品画像
 
@@ -72,20 +72,20 @@ Content-Type: application/json
 | ローカルの kind | 予約時の kind | 本文と制限 |
 | --- | --- | --- |
 | `playtest-video` | `video` | MP4。転送は 64 MiB 以内。索引と一組 |
-| `playtest-timeline` | `playtest-timeline` | 表示順と観測時刻。JSON 16 MiB 以内 |
-| `playtest-actions` | `playtest-actions` | 公開用の操作とイベント。JSON 16 MiB 以内 |
-| `playtest-states` | `playtest-states` | 公開用の状態。JSON 16 MiB 以内 |
+| `playtest-timeline` | `timeline` | 表示順と観測時刻。JSON 16 MiB 以内 |
+| `playtest-actions` | 索引内の action / event | 公開用の操作とイベント。JSON 16 MiB 以内 |
+| `playtest-states` | 索引内の state | 公開用の状態。JSON 16 MiB 以内 |
 
-- 追加成果物がある場合、4 文書内の `runId` を確認し、`run.json.identity` の `scenarioId`、`definitionVersion`、`scenarioSha256`、`buildId`、`environmentSha256` に、`runId` と Runner が検証した `buildSha256` を加えたものを共通の `identity` とします。v1 サマリーには既存の 6 項目を使います。ハッシュは小文字 64 桁です。
-- 追加 JSON は `schemaVersion: 1`、自分の `artifactId`、`identity` を持ちます。索引は `video` に動画の `{artifactId, bytes, sha256}` を、録画を伴う履歴は `timeline` に索引の同じ 3 項目を持ちます。録画がない場合は履歴だけでも保存・共有できます。
+- 4 文書内の `runId` を確認します。追加成果物がある場合、`run.json.identity` の `scenarioId`、`definitionVersion`、`scenarioSha256`、`buildId`、`environmentSha256` に、`runId` と Runner が検証した `buildSha256` を加えたものを共通の `identity` とします。v1 サマリーには既存の 6 項目を使います。ハッシュは小文字 64 桁です。
+- 追加 JSON は `schemaVersion: 1`、自分の `artifactId`、`identity` を持ちます。索引は `video` に動画の `{artifactId, bytes, sha256}` を、録画を伴う履歴は `timeline` に索引の同じ 3 項目を持ちます。録画がない場合は履歴をローカルに保存し、許可された Checkpoint はサマリーで共有できます。
 - 索引には `width`、`height`、正の `timeBaseNumerator` と `timeBaseDenominator`、`frames` を記録します。`number` は 0 から連続する表示順、`pts` は単調増加の非負整数です。表示秒数は `pts × timeBaseNumerator / timeBaseDenominator` です。`runUs` は Run 開始からの単調時計の観測値（µs）で、不明なら明示的に `null` とします。直前に欠落があれば `gapBefore: true` を使います。FPS やゲームの tick から推定しません。
 - 各履歴の `entries` は `runUs` 順で `id` は履歴内で一意です。操作には `kind`（`action` または `event`）と `name`、状態には `values`（1〜128 項目の真偽値、数値、識別子）を使います。識別子は `[A-Za-z0-9][A-Za-z0-9._-]{0,127}`、数値の絶対値は 2⁵³−1 以内です。未知のフィールド、自由文や入れ子の状態は認めません。識別子にも個人情報が混入し得るため、公開項目の選別と送信前の内容確認が必要です。
 
 ### 承認と関連付け
 
-1. Runner が既存の v1 サマリーを送信します。LAN 端末に Cloud の資格情報を渡しません。添付の転送は独立して許可します。
-2. `POST artifacts` で `{runId,kind,bytes,sha256,reviewedForSecrets:true}` を予約します。`reserved` は `PUT artifacts/{id}` で本体を転送し、`writing` と同様に `POST artifacts/{id}/complete` を呼びます。`ready` は既存の ID を使います。再試行では同じ登録先、Run、種別、サイズ、SHA-256 の予約を再利用できることが前提です。
-3. 全件完了後、`PUT runs/{runId}/playtest-evidence` に `{schemaVersion:1,identity,reviewedForSecrets:true,artifacts:[…]}` を送ります。各要素は `{kind,artifactId,artifact,bytes,sha256}` です。`kind` は表のローカル名、`artifactId` は送信元 UUID、`artifact` はクラウドの成果物 UUID です。完全な JSON は次の試験の `association.json` で生成できます。
+1. Runner は動画ハッシュの申告が許可された場合に限り、v1 サマリーの recording に status=pending と videoSha256 を設定します。端末に Cloud 資格情報を渡しません。
+2. 承認済みの video、timeline の順に `POST artifacts` で runId、kind、bytes、sha256、reviewedForSecrets=true、approvedForSharing=true を予約します。reserved は PUT して complete、writing は complete、ready は既存 ID を使います。
+3. 索引は動画の受領 ID、SHA-256、サイズを含む PlaytestTimelineV1 です。PTS は時間単位から µs に丸め、runUs の欠測は null を維持します。許可済みの操作・イベント・状態と共有済み Checkpoint を時刻順に統合します。上限は 2 MiB、36,000 フレーム、8,192 観測です。両方の受領情報と確認済みフラグを `PUT runs/{runId}/recording` に送信します。
 4. 受信側で登録先・権限、Run、Scenario 版、ビルド、全成果物の内容・参照を再照合します。関連付けは一括で確定し、初回 201、同じ内容の再送 200 を返します。別 Run の混入、別版への差し替え、未完了、破損、期限切れを拒否します。QA は各送信直前と関連付け前に同意を再確認し、完了済み ID を再利用します。失敗や同意撤回で主結果を変更しません。
 
 ### 模擬受信を再現する
@@ -95,9 +95,11 @@ Content-Type: application/json
 ~~~sh
 dotnet build Gua.QA.slnx -c Release
 python scripts/test-playtest-evidence.py --export ./artifacts/review-example
+# Cloud 側で bun install 済みの場合、受信スキーマと MP4 の時刻検証も実行できます。
+bun scripts/check-recording-contract.ts ../gua-cloud ./artifacts/review-example
 ~~~
 
-`summary.json`、`association.json`、3 種の `playtest-*.json`、送信前後の `numbered.mp4` と `received.mp4` を生成します。[試験](../scripts/test-playtest-evidence.py)は可変フレームレートの番号入り動画をデコードし、画像、サイズ、ハッシュ、時間単位 1/1000、PTS 0・40・120・160 を照合します。フレーム 1 の `runUs` は 40500、`open-menu` は −1400 µs、`menuOpen` は +500 µs です。フレーム 2 の観測時刻は不明で、関連操作・状態は推定しません。通常のライブラリは MP4 のコンテナを確認し、動画をデコードしません。
+`summary.json`、`association.json`、`timeline.json`、送信前後の `numbered.mp4` と `received.mp4` を生成します。[試験](../scripts/test-playtest-evidence.py)は可変フレームレートの番号入り動画をデコードし、画像、サイズ、ハッシュ、時間単位 1/1000、PTS 0・40・120・160 を照合します。フレーム 1 の `runUs` は 40500、`open-menu` は −1400 µs、`menuOpen` は +500 µs です。フレーム 2 の観測時刻は不明で、関連操作・状態は推定しません。通常のライブラリは MP4 のコンテナを確認し、動画をデコードしません。
 
 ### 受信側マージ後の確認
 

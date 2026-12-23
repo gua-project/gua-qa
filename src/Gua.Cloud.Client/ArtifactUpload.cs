@@ -38,37 +38,38 @@ public sealed partial class RunnerCloudClient
         return await UploadSnapshotAsync(runId, kind, content, approvedSha256, token);
     }
 
-    // Only the validated Reporting path can send the three allow-listed public documents.
-    // They are deliberately unavailable to the generic file/CLI upload path.
-    internal Task<string> UploadPlaytestDocumentAsync(string runId, string kind, byte[] content, string sha256,
+    internal Task<string> UploadRecordingAsync(string runId, string kind, byte[] content, string sha256,
         CancellationToken token)
     {
         if (!permissions.HasFlag(RunnerPermissions.SubmitRuns)) throw new UnauthorizedAccessException();
-        if (kind is not ("playtest-timeline" or "playtest-actions" or "playtest-states") ||
-            !Regex.IsMatch(runId, @"\A[A-Za-z0-9][A-Za-z0-9_-]{0,127}\z") || content.Length is 0 or > 16 * 1024 * 1024)
-            throw new InvalidDataException("Invalid Playtest document.");
-        return UploadSnapshotAsync(runId, kind, content, sha256, token);
+        if (!Regex.IsMatch(runId, @"\A[A-Za-z0-9][A-Za-z0-9_-]{0,127}\z"))
+            throw new InvalidDataException("Invalid recording Run.");
+        if (kind == "video") ArtifactContent.Validate(runId, kind, content);
+        else if (kind != "timeline" || content.Length is 0 or > 2 * 1024 * 1024)
+            throw new InvalidDataException("Invalid recording timeline.");
+        return UploadSnapshotAsync(runId, kind, content, sha256, token, recording: true);
     }
 
     internal async Task AttachPlaytestEvidenceAsync(string runId, JsonElement manifest, CancellationToken token)
     {
         if (!permissions.HasFlag(RunnerPermissions.SubmitRuns)) throw new UnauthorizedAccessException();
-        if (!Regex.IsMatch(runId, @"\A[A-Za-z0-9][A-Za-z0-9_-]{0,127}\z") ||
-            manifest.GetProperty("identity").GetProperty("runId").GetString() != runId)
+        if (!Regex.IsMatch(runId, @"\A[A-Za-z0-9][A-Za-z0-9_-]{0,127}\z"))
             throw new InvalidDataException("Invalid Playtest evidence Run.");
         using var owner = await LockAsync(token);
         var grant = await ExchangeAsync("runs:write", token);
-        using var response = await RequestAsync(HttpMethod.Put, $"runs/{runId}/playtest-evidence", grant.Access,
+        using var response = await RequestAsync(HttpMethod.Put, $"runs/{runId}/recording", grant.Access,
             manifest, token, HttpStatusCode.Created, HttpStatusCode.OK);
     }
 
     private async Task<string> UploadSnapshotAsync(string runId, string kind, byte[] content, string approvedSha256,
-        CancellationToken token)
+        CancellationToken token, bool recording = false)
     {
         string sha256 = Convert.ToHexStringLower(SHA256.HashData(content));
         if (!sha256.Equals(approvedSha256, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Artifact changed since approval.");
-        object reservation = kind != "report"
+        object reservation = recording
+            ? new { runId, kind, bytes = content.Length, sha256, reviewedForSecrets = true, approvedForSharing = true }
+            : kind != "report"
             ? new { runId, kind, bytes = content.Length, sha256, reviewedForSecrets = true }
             : new { runId, kind, bytes = content.Length, sha256 };
         using var owner = await LockAsync(token);

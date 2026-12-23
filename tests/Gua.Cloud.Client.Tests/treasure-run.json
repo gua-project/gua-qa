@@ -1,0 +1,114 @@
+{
+  "schemaVersion": 1,
+  "runId": "treasure-01",
+  "scenarioId": "treasure",
+  "definitionVersion": "v1",
+  "scenarioSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "trigger": "manual",
+  "buildId": "build-47",
+  "commitSha": null,
+  "environmentSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "device": {
+    "id": "lab",
+    "os": "Windows"
+  },
+  "result": {
+    "runId": "treasure-01",
+    "status": "Failed",
+    "reason": "ActionsExhausted",
+    "postProcessingComplete": true,
+    "origin": "Budget"
+  },
+  "cli": {
+    "runId": "treasure-01",
+    "status": "Failed",
+    "reason": "ActionsExhausted",
+    "postProcessingComplete": true,
+    "exitCode": 1
+  },
+  "connection": "ready",
+  "report": null,
+  "recording": {
+    "status": "none"
+  },
+  "playtestProgress": {
+    "runId": "treasure-01",
+    "scenarioId": "treasure",
+    "definitionVersion": "v1",
+    "scenarioSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "schemaVersion": 1,
+    "approvedForSharing": true,
+    "reviewedForSecrets": true,
+    "startedAt": "2026-12-22T01:00:00.000Z",
+    "mode": "Explore",
+    "planner": "local-ai",
+    "scenario": {
+      "name": "宝箱回収テスト",
+      "description": "森にある3つの宝箱を好きな順に探します。"
+    },
+    "goal": {
+      "name": "全て回収して村に帰還",
+      "description": "最後に村の広場へ戻ります。"
+    },
+    "checkpoints": [
+      {
+        "id": "chest-a",
+        "order": 1,
+        "name": "宝箱A取得",
+        "description": "橋のたもとの宝箱です。",
+        "status": "achieved",
+        "initiallySatisfied": false,
+        "firstRunUs": 43000000,
+        "lastRunUs": 222000000,
+        "reachCount": 2,
+        "reaches": [
+          {
+            "runUs": 43000000,
+            "syncKey": "a.1",
+            "action": {
+              "name": "open",
+              "runUs": 42900000
+            },
+            "state": {
+              "name": "hasA",
+              "runUs": 43000000
+            }
+          },
+          {
+            "runUs": 222000000,
+            "syncKey": "a.2"
+          }
+        ]
+      },
+      {
+        "id": "chest-b",
+        "order": 2,
+        "name": "宝箱B取得",
+        "description": "洞窟の奥にあります。",
+        "status": "missed",
+        "initiallySatisfied": false,
+        "firstRunUs": null,
+        "lastRunUs": null,
+        "reachCount": 0,
+        "reaches": []
+      },
+      {
+        "id": "chest-c",
+        "order": 3,
+        "name": "宝箱C取得",
+        "description": "森の出口にあります。",
+        "status": "achieved",
+        "initiallySatisfied": false,
+        "firstRunUs": 201000000,
+        "lastRunUs": 201000000,
+        "reachCount": 1,
+        "reaches": [
+          {
+            "runUs": 201000000,
+            "syncKey": "c.1"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -179,7 +179,7 @@ await File.WriteAllBytesAsync(Path.Combine(outputDirectory, "shareable-log.json"
 
 `test.type` が `playtest` で [4 文書のマニフェスト](reporting.md)を使うと、QA は Playtest の `result.json` を保持します。`output: "local"` なら保存だけ、`"cloud"` なら `cloud-run.json` の v1 サマリーだけを送ります。サマリーの通信失敗時は `gua-qa runs retry --config ./gua-qa.json --run <runId>` を使います。
 
-録画許可と共有許可は別です。[受信側の対応](review-contract.md)後に、送信済みサマリーと同じ Runner で、レビュー済みのファイルを列挙した[共有許可ファイル](reporting.md#添付の共有許可)を用意します。初回は `send`、中断後は `retry` を使います。
+録画許可と共有許可は別です。[録画対応の Cloud](review-contract.md) に動画の SHA-256 を申告する許可があれば、実行前にプロファイルの `declarePlaytestRecording` を `true` にします。既定は `false` です。登録後に申告を追加することはできません。動画本体を転送するときは、送信済みサマリーと同じ Runner で、レビュー済みのファイルを列挙した[共有許可ファイル](reporting.md#添付の共有許可)を用意します。初回は `send`、中断後は `retry` を使います。
 
 ```powershell
 gua-qa artifacts send --config ./gua-qa.json --run <runId> --playtest-approval ./review/approval.json

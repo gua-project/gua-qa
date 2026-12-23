@@ -12,7 +12,7 @@ public sealed record PlaytestSharingRequest(string Registration, string PolicyKe
 public sealed partial class RunOutbox
 {
     private string EvidenceQueue => Path.Combine(stateDirectory, "playtest-evidence-outbox");
-    private sealed record Receipt(Guid ArtifactId, Guid CloudId);
+    private sealed record Receipt(Guid ArtifactId, RecordingAsset Asset);
     private sealed record EvidenceEntry(PlaytestSharingRequest Request, string EnvelopeHash,
         Receipt[] Receipts, bool Delivered, string Hash);
 
@@ -59,7 +59,7 @@ public sealed partial class RunOutbox
         }
         // Histories recorded with a video also name its index. Never disclose an
         // unapproved reference, and never upload an orphaned video or index.
-        if (evidence.Timeline != null &&
+        if (evidence.Timeline == null ||
             !(kinds.Contains(PlaytestEvidence.VideoKind) && kinds.Contains(PlaytestEvidence.TimelineKind)))
             throw new InvalidDataException("Review the video and its timeline together.");
         return files.ToArray();
@@ -71,9 +71,31 @@ public sealed partial class RunOutbox
         var runId = summary.GetProperty("runId").GetString() ?? throw new InvalidDataException("Missing Run ID.");
         if (summary.GetProperty("schemaVersion").GetInt32() != 1)
             throw new InvalidDataException("Expected a Playtest v1 summary.");
-        if (await Report(runId).ReadPlaytestEvidenceAsync(token) is {} evidence)
-            MatchSummary(summary, evidence.Identity);
+        var report = Report(runId);
+        var evidence = await report.ReadPlaytestEvidenceAsync(token);
+        if (evidence != null) MatchSummary(summary, evidence.Identity);
+        await ValidateProjectionAsync(report, summary, token);
+        CheckRecording(summary, evidence, required: false);
         PrepareSummary(summary, registration, policyKey);
+    }
+
+    private static async Task ValidateProjectionAsync(LocalReport report, JsonElement summary, CancellationToken token)
+    {
+        if (summary.TryGetProperty("recording", out _) || summary.TryGetProperty("playtestProgress", out _))
+        {
+            var envelope = await report.ReadEnvelopeAsync(token);
+            if (!summary.TryGetProperty("commitSha", out var commit) ||
+                commit.ValueKind is not (JsonValueKind.Null or JsonValueKind.String) ||
+                !string.Equals(commit.GetString(), envelope.CommitSha, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Commit mismatch.");
+        }
+        if (summary.TryGetProperty("playtestProgress", out var progress))
+        {
+            await report.ValidatePlaytestProgressAsync(progress, token);
+            foreach (var field in new[] { "scenarioId", "definitionVersion", "scenarioSha256" })
+                if (progress.GetProperty(field).GetString() != summary.GetProperty(field).GetString())
+                    throw new InvalidDataException("Scenario mismatch.");
+        }
     }
 
     public async Task PrepareReviewedPlaytestAsync(string runId, string registration, string policyKey,
@@ -87,11 +109,14 @@ public sealed partial class RunOutbox
         var hash = await EnvelopeHashAsync(report, token);
         var evidence = await report.ReadPlaytestEvidenceAsync(token) ?? throw new InvalidDataException("Run has no review evidence.");
         MatchSummary(summary, evidence.Identity);
+        await ValidateProjectionAsync(report, summary, token);
         var request = new PlaytestSharingRequest(registration, policyKey, evidence.Identity,
             approvals.OrderBy(a => a?.Kind, StringComparer.Ordinal).ToArray());
         var files = Selected(request, evidence);
-        if (files.SingleOrDefault(f => f.Kind == PlaytestEvidence.VideoKind) is {} video)
-            ArtifactContent.Validate(runId, "video", await report.ReadVerifiedAsync(video, ArtifactContent.MaxBytes("video"), token));
+        CheckRecording(summary, evidence, required: true);
+        var video = files.Single(f => f.Kind == PlaytestEvidence.VideoKind);
+        _ = TimelineBytes(summary, evidence, request, new(Guid.Empty, video.Sha256, video.Bytes));
+        ArtifactContent.Validate(runId, "video", await report.ReadVerifiedAsync(video, ArtifactContent.MaxBytes("video"), token));
         Directory.CreateDirectory(EvidenceQueue);
         Save(EvidenceQueue, runId, Snapshot(request, hash, [], false), replace: false);
     }
@@ -134,13 +159,15 @@ public sealed partial class RunOutbox
         if (request.Registration != client.RegistrationKey)
             throw new InvalidDataException("Evidence belongs to another registration.");
         if (entry.Delivered) return;
-        MatchSummary(PreparedRun(runId, client.RegistrationKey, summary: true), request.Identity);
+        var summary = PreparedRun(runId, client.RegistrationKey, summary: true);
+        MatchSummary(summary, request.Identity);
         var report = Report(runId);
         if (await EnvelopeHashAsync(report, token) != entry.EnvelopeHash)
             throw new InvalidDataException("The saved Playtest envelope changed.");
         var evidence = await report.ReadPlaytestEvidenceAsync(token) ?? throw new InvalidDataException("Missing Playtest evidence.");
         var files = Selected(request, evidence);
-        var receipts = entry.Receipts.ToDictionary(r => r.ArtifactId, r => r.CloudId);
+        CheckRecording(summary, evidence, required: true);
+        var receipts = entry.Receipts.ToDictionary(r => r.ArtifactId, r => r.Asset);
         async Task<IAsyncDisposable> Authorize()
         {
             token.ThrowIfCancellationRequested();
@@ -150,29 +177,34 @@ public sealed partial class RunOutbox
         void Persist(bool delivered) => Save(EvidenceQueue, runId, Snapshot(request, entry.EnvelopeHash,
             receipts.Select(pair => new Receipt(pair.Key, pair.Value)).ToArray(), delivered), replace: true);
 
-        foreach (var file in files)
+        async Task<RecordingAsset> Upload(Guid localId, string kind, byte[] bytes)
         {
-            var id = file.ArtifactId!.Value;
-            if (receipts.ContainsKey(id)) continue;
-            bool video = file.Kind == PlaytestEvidence.VideoKind;
-            byte[] bytes = await report.ReadVerifiedAsync(file, video ? ArtifactContent.MaxBytes("video") : 16 * 1024 * 1024, token);
+            var hash = Convert.ToHexStringLower(SHA256.HashData(bytes));
+            if (receipts.TryGetValue(localId, out var saved))
+            {
+                if (saved.Sha256 != hash || saved.Bytes != bytes.Length)
+                    throw new InvalidDataException("Recording changed since the previous upload.");
+                return saved;
+            }
             await using var lease = await Authorize();
-            var response = video
-                ? await client.UploadArtifactAsync(runId, "video", bytes, file.Sha256, true, token)
-                : await client.UploadPlaytestDocumentAsync(runId, file.Kind, bytes, file.Sha256, token);
-            if (!Guid.TryParseExact(response, "D", out var cloudId) || cloudId == Guid.Empty || receipts.ContainsValue(cloudId))
+            var response = await client.UploadRecordingAsync(runId, kind, bytes, hash, token);
+            if (!Guid.TryParseExact(response, "D", out var cloudId) || cloudId == Guid.Empty ||
+                receipts.Values.Any(r => r.Id == cloudId))
                 throw new InvalidDataException("Invalid or duplicate Cloud artifact ID.");
-            receipts.Add(id, cloudId);
+            var asset = new RecordingAsset(cloudId, hash, bytes.Length);
+            receipts.Add(localId, asset);
             Persist(false);
+            return asset;
         }
 
+        var movie = files.Single(f => f.Kind == PlaytestEvidence.VideoKind);
+        var video = await Upload(movie.ArtifactId!.Value, "video",
+            await report.ReadVerifiedAsync(movie, ArtifactContent.MaxBytes("video"), token));
+        var timeline = await Upload(evidence.Timeline!.ArtifactId, "timeline",
+            TimelineBytes(summary, evidence, request, video));
         var manifest = JsonSerializer.SerializeToElement(new
         {
-            schemaVersion = 1, request.Identity, reviewedForSecrets = true,
-            artifacts = request.Artifacts.Select(a => new
-            {
-                a.Kind, a.ArtifactId, artifact = receipts[a.ArtifactId], a.Bytes, a.Sha256
-            })
+            video, timeline, reviewedForSecrets = true, approvedForSharing = true
         }, JsonSerializerOptions.Web);
         await using var association = await Authorize();
         await client.AttachPlaytestEvidenceAsync(runId, manifest, token);

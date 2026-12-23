@@ -4,6 +4,7 @@
     <IsTestProject>true</IsTestProject>
   </PropertyGroup>
   <ItemGroup>
+    <None Update="treasure-run.json" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="../../examples/SettingsVisual/SettingsVisual.csproj" />
     <ProjectReference Include="../../src/Gua.QA.Cli/Gua.QA.Cli.csproj" />
     <ProjectReference Include="../../src/Gua.QA.Runner/Gua.QA.Runner.csproj" />

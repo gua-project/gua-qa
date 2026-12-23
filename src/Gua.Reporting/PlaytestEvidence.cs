@@ -62,6 +62,7 @@ public sealed partial class LocalReport
     private sealed record StoredIdentity(string ScenarioId, string DefinitionVersion, string ScenarioSha256,
         string BuildId, string EnvironmentSha256);
     private sealed record DocumentHeader(string RunId, StoredIdentity? Identity = null);
+    private sealed record RunReference(string RunId);
 
     // Trust the saved envelope, not a subsequently replaced adapter manifest.
     public async Task<PlaytestEvidence?> ReadPlaytestEvidenceAsync(CancellationToken token = default) =>
@@ -85,7 +86,7 @@ public sealed partial class LocalReport
                 throw new InvalidDataException("Invalid Playtest reference.");
             if (required.Remove(file.Kind, out var path))
             {
-                if (file.Path != path) throw new InvalidDataException("Unexpected Playtest document path.");
+                if (file.Path != path || file.ArtifactId != null) throw new InvalidDataException("Unexpected Playtest document path.");
             }
             else if (file.Kind is not (PlaytestEvidence.VideoKind or PlaytestEvidence.TimelineKind or
                 PlaytestEvidence.ActionsKind or PlaytestEvidence.StatesKind) ||
@@ -96,18 +97,23 @@ public sealed partial class LocalReport
         if (required.Count != 0 || assets.ContainsKey(PlaytestEvidence.VideoKind) != assets.ContainsKey(PlaytestEvidence.TimelineKind))
             throw new InvalidDataException("Incomplete Playtest manifest or missing video/timeline pair.");
         await VerifyArtifactsAsync(envelope, token);
-        // Older four-document manifests carry no media identity contract.
-        if (assets.Count == 0) return null;
 
         // Only the identity is needed. Interpretation of goals, events and verdicts stays in Playtest.
         StoredIdentity? stored = null;
         foreach (var file in envelope.Artifacts.Where(a => !assets.ContainsKey(a.Kind)))
         {
             using var input = OpenArtifact(file.Path);
-            var header = await JsonSerializer.DeserializeAsync<DocumentHeader>(input, Json, token);
-            if (header?.RunId != RunId) throw new InvalidDataException("Playtest document belongs to another Run.");
-            if (file.Kind == "playtest-run") stored = header.Identity;
+            string? documentRun;
+            if (file.Kind == "playtest-run" && assets.Count > 0)
+            {
+                var header = await JsonSerializer.DeserializeAsync<DocumentHeader>(input, Json, token);
+                documentRun = header?.RunId;
+                stored = header?.Identity;
+            }
+            else documentRun = (await JsonSerializer.DeserializeAsync<RunReference>(input, Json, token))?.RunId;
+            if (documentRun != RunId) throw new InvalidDataException("Playtest document belongs to another Run.");
         }
+        if (assets.Count == 0) return null;
         if (stored == null || !PublicId(stored.ScenarioId) || !PublicId(stored.DefinitionVersion) || !PublicId(stored.BuildId) ||
             !Digest(stored.ScenarioSha256) || !Digest(stored.EnvironmentSha256) ||
             !Digest(envelope.Environment.BuildSha256.ToLowerInvariant()))

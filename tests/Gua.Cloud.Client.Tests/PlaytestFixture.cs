@@ -18,8 +18,9 @@ internal sealed class PlaytestFixture
     internal readonly ReportEnvelope Envelope;
     internal readonly JsonElement Summary;
 
-    internal PlaytestFixture(string runsDirectory, byte[]? video = null)
+    internal PlaytestFixture(string runsDirectory, byte[]? video = null, PlaytestIdentity? identityOverride = null)
     {
+        Identity = identityOverride ?? Identity;
         Report = new(runsDirectory, Identity.RunId);
         Envelope = new(Identity.RunId, "playtest", new("desktop", Guid.NewGuid(), "Windows", Identity.BuildSha256),
             null, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch.AddMinutes(1), "passed", 0, []);
@@ -40,6 +41,9 @@ internal sealed class PlaytestFixture
         // Container-level fixture. The optional ffmpeg integration supplies an actual VFR recording.
         var media = Write("video", video ??
             "\0\0\0\u0010ftypisom0000\0\0\0\u0009moovx\0\0\0\u0009mdatx"u8.ToArray(), Guid.NewGuid());
+        var body = System.Text.Json.Nodes.JsonObject.Create(Summary)!;
+        body["recording"] = JsonSerializer.SerializeToNode(new { status = "pending", videoSha256 = media.Sha256 });
+        Summary = JsonSerializer.SerializeToElement(body);
         Timeline = new(1, Guid.NewGuid(), Identity, PlaytestAsset.From(media), 64, 48, 1, 1000,
             [new(0, 0, 0), new(1, 40, 40500), new(2, 120, null, true), new(3, 160, 160000)]);
         var reference = PlaytestAsset.From(WriteJson("timeline", Timeline, Timeline.ArtifactId));

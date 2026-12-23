@@ -134,6 +134,35 @@ public sealed partial class RunnerClientTests
         Assert.True(File.Exists(f.PathOf("result.json")));
     }
 
+    [Theory]
+    [InlineData("hash")]
+    [InlineData("commit")]
+    [InlineData("withheld")]
+    public async Task RecordingRequiresMatchingDeclarationBeforeTransfer(string change)
+    {
+        var f = new PlaytestFixture(locks.FullName);
+        await f.SaveAsync();
+        var queue = new RunOutbox(locks.FullName, locks.FullName);
+        var summary = JsonObject.Create(f.Summary)!;
+        if (change == "withheld")
+        {
+            summary["recording"] = new JsonObject { ["status"] = "withheld" };
+            await queue.PreparePlaytestSummaryAsync(JsonSerializer.SerializeToElement(summary), "registration", "run");
+            await Assert.ThrowsAsync<InvalidDataException>(() =>
+                queue.PrepareReviewedPlaytestAsync(f.Identity.RunId, "registration", "files", f.Approvals));
+            Assert.Single(queue.PendingSummaryIds("registration"));
+        }
+        else
+        {
+            if (change == "hash") summary["recording"]!["videoSha256"] = new string('a', 64);
+            else summary["commitSha"] = new string('f', 40);
+            await Assert.ThrowsAsync<InvalidDataException>(() =>
+                queue.PreparePlaytestSummaryAsync(JsonSerializer.SerializeToElement(summary), "registration", "run"));
+            Assert.Empty(queue.PendingSummaryIds("registration"));
+        }
+        Assert.Empty(queue.PendingPlaytestEvidenceIds("registration"));
+    }
+
     [Fact]
     public async Task PlaytestSummaryIsIndependentOfRecordingAndUnapprovedStateRemainsLocal()
     {
@@ -149,7 +178,7 @@ public sealed partial class RunnerClientTests
             requests.Add(body.GetRawText());
             if (request.RequestUri.Segments.Last() == "runs") return Json(new { runId });
             if (request.RequestUri.Segments.Last() == "artifacts") return Json(new { state = "ready", id = Guid.NewGuid() });
-            Assert.EndsWith("/playtest-evidence", request.RequestUri.AbsolutePath);
+            Assert.EndsWith("/recording", request.RequestUri.AbsolutePath);
             return new(HttpStatusCode.Created);
         });
         queue.PrepareSummary(f.Summary, client.RegistrationKey, "summary");
@@ -171,7 +200,7 @@ public sealed partial class RunnerClientTests
             Assert.DoesNotContain(permission.Artifacts, a => a.Kind == PlaytestEvidence.StatesKind);
             return Task.FromResult<IAsyncDisposable?>(new MemoryStream());
         });
-        Assert.Equal(5, requests.Count);
+        Assert.Equal(4, requests.Count);
         Assert.DoesNotContain("private", string.Join("", requests));
         Assert.DoesNotContain(f.Approvals[^1].Sha256, string.Join("", requests));
         Assert.DoesNotContain("states", string.Join("", requests));
@@ -196,7 +225,9 @@ public sealed partial class RunnerClientTests
         f.WriteJson("timeline", f.Timeline with { Video = PlaytestAsset.From(video) }, f.Timeline.ArtifactId);
         await f.SaveAsync();
         var queue = new RunOutbox(locks.FullName, locks.FullName);
-        await queue.PreparePlaytestSummaryAsync(f.Summary, "registration", "summary");
+        var summary = JsonObject.Create(f.Summary)!;
+        summary.Remove("recording");
+        await queue.PreparePlaytestSummaryAsync(JsonSerializer.SerializeToElement(summary), "registration", "summary");
         await Assert.ThrowsAsync<InvalidDataException>(() =>
             queue.PrepareReviewedPlaytestAsync(runId, "registration", "review-1", f.Approvals));
         Assert.Empty(queue.PendingPlaytestEvidenceIds("registration"));
@@ -225,7 +256,7 @@ public sealed partial class RunnerClientTests
             {
                 var data = await request.Content!.ReadFromJsonAsync<JsonElement>();
                 reservations++;
-                if (data.GetProperty("kind").GetString() == PlaytestEvidence.TimelineKind)
+                if (data.GetProperty("kind").GetString() == "timeline")
                 {
                     allow = false;
                     return Json(new { state = "ready", id = index });
@@ -248,13 +279,10 @@ public sealed partial class RunnerClientTests
                 allow = false;
                 return new(HttpStatusCode.NoContent);
             }
-            Assert.Equal("playtest-evidence", part);
+            Assert.Equal("recording", part);
             var body = await request.Content!.ReadFromJsonAsync<JsonElement>();
-            var files = body.GetProperty("artifacts").EnumerateArray().ToDictionary(
-                a => a.GetProperty("kind").GetString()!, a => a.GetProperty("artifact").GetGuid());
-            Assert.Equal(2, files.Count);
-            Assert.Equal(index, files[PlaytestEvidence.TimelineKind]);
-            Assert.Equal(video, files[PlaytestEvidence.VideoKind]);
+            Assert.Equal(index, body.GetProperty("timeline").GetProperty("id").GetGuid());
+            Assert.Equal(video, body.GetProperty("video").GetProperty("id").GetGuid());
             associations++;
             return new(HttpStatusCode.Created);
         });
@@ -264,11 +292,11 @@ public sealed partial class RunnerClientTests
         await Open().PrepareReviewedPlaytestAsync(runId, client.RegistrationKey, "review", f.Approvals[..2]);
         Task Send(CancellationToken token = default) => Open().SendPlaytestEvidenceAsync(runId, client,
             (_, _) => Task.FromResult<IAsyncDisposable?>(allow ? new MemoryStream() : null), token);
-        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => Send());
-        Assert.Equal((1, 0, 0, 0), (reservations, uploads, completions, associations));
-        allow = true;
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Send(stop.Token));
         Assert.Equal(runId, Assert.Single(Open().PendingPlaytestEvidenceIds(client.RegistrationKey)));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => Send());
+        Assert.Equal((2, 1, 1, 0), (reservations, uploads, completions, associations));
+        allow = true;
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => Send());
         Assert.Equal((3, 1, 1, 0), (reservations, uploads, completions, associations));
         allow = true;
@@ -306,6 +334,7 @@ public sealed partial class RunnerClientTests
             {
                 var reservation = await request.Content!.ReadFromJsonAsync<JsonElement>();
                 Assert.True(reservation.GetProperty("reviewedForSecrets").GetBoolean());
+                Assert.True(reservation.GetProperty("approvedForSharing").GetBoolean());
                 Assert.Equal(runId, reservation.GetProperty("runId").GetString());
                 var kind = reservation.GetProperty("kind").GetString()!;
                 if (quota && ids.Count == 1) return new(HttpStatusCode.TooManyRequests);
@@ -320,10 +349,10 @@ public sealed partial class RunnerClientTests
                 Assert.True(completed.Add(id));
                 return new(HttpStatusCode.NoContent);
             }
-            if (segment == "playtest-evidence")
+            if (segment == "recording")
             {
                 Assert.Equal(HttpMethod.Put, request.Method);
-                Assert.EndsWith($"/runs/{runId}/playtest-evidence", request.RequestUri.AbsolutePath);
+                Assert.EndsWith($"/runs/{runId}/recording", request.RequestUri.AbsolutePath);
                 associations.Add(await request.Content!.ReadAsByteArrayAsync());
                 if (associations.Count == 1) throw new HttpRequestException("Lost confirmation.");
                 return new(HttpStatusCode.OK);
@@ -373,30 +402,30 @@ public sealed partial class RunnerClientTests
         earlier = requests;
         await Send();
         Assert.Equal(earlier, requests);
-        Assert.Equal(4, completed.Count);
+        Assert.Equal(2, completed.Count);
         Assert.Equal(2, associations.Count);
         Assert.Equal(associations[0], associations[1]);
         Assert.Empty(Open().PendingPlaytestEvidenceIds(client.RegistrationKey));
         using var json = JsonDocument.Parse(associations[1]);
         var manifest = json.RootElement;
-        Assert.Equal(f.Identity, manifest.GetProperty("identity").Deserialize<PlaytestIdentity>(JsonSerializerOptions.Web));
-        foreach (var asset in manifest.GetProperty("artifacts").EnumerateArray())
+        Assert.True(manifest.GetProperty("approvedForSharing").GetBoolean());
+        Assert.True(manifest.GetProperty("reviewedForSecrets").GetBoolean());
+        foreach (var kind in new[] { "video", "timeline" })
         {
-            var id = asset.GetProperty("artifact").GetGuid();
+            var asset = manifest.GetProperty(kind);
+            var id = asset.GetProperty("id").GetGuid();
+            Assert.Equal(ids[kind], id);
             Assert.Contains(id, completed);
-            var local = f.Files.Single(a => a.ArtifactId == asset.GetProperty("artifactId").GetGuid());
-            Assert.Equal(local.Kind, asset.GetProperty("kind").GetString());
-            Assert.Equal(local.Bytes, files[id].LongLength);
-            Assert.Equal(local.Sha256, Convert.ToHexStringLower(SHA256.HashData(files[id])));
-            Assert.Equal(local.Sha256, asset.GetProperty("sha256").GetString());
+            Assert.Equal(files[id].LongLength, asset.GetProperty("bytes").GetInt64());
+            Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(files[id])), asset.GetProperty("sha256").GetString());
         }
-        T Decode<T>(string kind) => JsonSerializer.Deserialize<T>(files[ids[kind]], JsonSerializerOptions.Web)!;
-        var received = new PlaytestEvidence(f.Identity, [], Decode<PlaytestTimeline>(PlaytestEvidence.TimelineKind),
-            Decode<PlaytestTrack<PlaytestAction>>(PlaytestEvidence.ActionsKind), Decode<PlaytestTrack<PlaytestState>>(PlaytestEvidence.StatesKind));
+        var timeline = JsonSerializer.Deserialize<JsonElement>(files[ids["timeline"]]);
+        Assert.Equal(manifest.GetProperty("video").GetRawText(), timeline.GetProperty("video").GetRawText());
         Assert.Equal(movie, files[ids["video"]]);
-        Assert.Equal(f.Approvals[0].Sha256, received.Timeline!.Video.Sha256);
-        Assert.Equal("open-menu", received.AtFrame(1, 1500).Actions[0].Entry.Name);
-        Assert.True(Assert.Single(received.AtFrame(1, 1500).States).Entry.Values["menuOpen"].GetBoolean());
+        Assert.Equal(40000, timeline.GetProperty("frames")[1].GetProperty("ptsUs").GetInt64());
+        var observations = timeline.GetProperty("observations");
+        Assert.Equal("open-menu", observations[0].GetProperty("name").GetString());
+        Assert.True(observations[1].GetProperty("value").GetBoolean());
         Assert.Equal(original, File.ReadAllBytes(f.PathOf("result.json")));
         Assert.Equal(saved, File.ReadAllBytes(f.PathOf("envelope.json")));
         Assert.Equal(transfer, File.ReadAllBytes(f.PathOf("transfer.json")));
