@@ -1,6 +1,7 @@
 """Exercise local approval and real Gua.Testing.Visual comparisons in disposable Runner state."""
 import argparse
 import hashlib
+from html.parser import HTMLParser
 import json
 import os
 from pathlib import Path
@@ -8,11 +9,26 @@ import shutil
 import struct
 import subprocess
 import tempfile
+from urllib.parse import unquote
 import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "src/Gua.QA.Cli/bin/Release/net10.0/Gua.QA.Cli.dll"
 ADAPTER = ROOT / "tests/fixtures/BaselineAdapter/bin/Release/net10.0/BaselineAdapter.dll"
+
+
+class ReviewImages(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.paths = []
+
+    def handle_starttag(self, tag, attrs):
+        assert tag not in ("script", "form", "iframe", "base")
+        for key, value in attrs:
+            if key in ("src", "href"):
+                assert value.startswith(("./", "#"))
+            if tag == "img" and key == "src":
+                self.paths.append(unquote(value[2:]))
 
 
 def png(gray, *extra):
@@ -25,6 +41,7 @@ def png(gray, *extra):
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--export-diff-state", type=Path, help="Copy one synthetic failed Run for the local Cloud fixture")
+parser.add_argument("--export-component-state", type=Path, help="Copy the mixed Run and its unsent QA snapshot")
 options = parser.parse_args()
 
 with tempfile.TemporaryDirectory(prefix="gua-visual-") as temp:
@@ -53,6 +70,7 @@ with tempfile.TemporaryDirectory(prefix="gua-visual-") as temp:
         directory, = set(runs.iterdir()) - before
         envelope = json.loads((directory / "envelope.json").read_bytes())
         assert envelope["status"] == ("failed" if expected else "passed")
+        assert not (directory / "visual-review.html").exists()
         approved = [a for a in envelope["artifacts"] if a["kind"] == "approved-baseline"]
         assert len(approved) == (0 if reason == "baseline_missing" else 1)
         if approved:
@@ -124,6 +142,11 @@ with tempfile.TemporaryDirectory(prefix="gua-visual-") as temp:
         points = json.loads((directory / "envelope.json").read_bytes())["visualCheckpoints"]
         assert [p["reason"] for p in points] == reasons, points
         assert "component" not in points[0]
+        review = ReviewImages()
+        review.feed((directory / "visual-review.html").read_text(encoding="utf-8"))
+        assert review.paths == [point["images"][role]["path"] for point in points
+                                for role in ("expected", "actual", "diff") if role in point.get("images", {})]
+        assert all((directory / path).is_file() for path in review.paths)
         return directory, points
 
     saved, points = mixed([5, 9, 5], ["baseline_missing"] * 2)
@@ -132,11 +155,48 @@ with tempfile.TemporaryDirectory(prefix="gua-visual-") as temp:
              "--checkpoint", p["id"], "--reviewed-sha256", p["images"]["actual"]["sha256"])
     mixed([5, 9, 5], ["matched", "matched"])
     mixed([6, 9, 7], ["pixel_difference", "matched"])
-    _, changed = mixed([5, 8, 5], ["pixel_difference", "pixel_difference"])
+    changed_run, changed = mixed([5, 8, 5], ["pixel_difference", "pixel_difference"])
     assert changed[1]["differentPixels"] == 1 and set(changed[1]["images"]) == {"actual", "expected", "diff"}
+    if options.export_component_state:
+        dest = options.export_component_state.resolve()
+        dest.mkdir(parents=True, exist_ok=False)
+        shutil.copytree(changed_run, dest / "runs" / changed_run.name)
+        (dest / "run-outbox").mkdir()
+        shutil.copyfile(runs.parent / "run-outbox" / (changed_run.name + ".json"),
+                        dest / "run-outbox" / (changed_run.name + ".json"))
+        # Preserve this synthetic comparison so the Worker test can import a
+        # new button baseline, disconnect and rerun with the same full screen.
+        # The hash directory and approval filename can exceed MAX_PATH even
+        # when the export root itself is short. Keep ordinary paths in JSON.
+        baseline_dir = dest / "baselines"
+        if os.name == "nt" and not str(baseline_dir).startswith("\\\\?\\"):
+            path = str(baseline_dir)
+            baseline_dir = Path("\\\\?\\" + ("UNC\\" + path[2:] if path.startswith("\\\\") else path))
+        shutil.copytree(runs.parent / "baselines", baseline_dir)
+        shutil.copyfile(actual, dest / "capture.png")
+        offline = json.loads(config.read_bytes())
+        offline["stateDirectory"] = str(dest)
+        offline["profiles"]["desktop"]["test"]["arguments"] = [str(ADAPTER), str(dest / "capture.png")]
+        del offline["cloud"]
+        (dest / "gua-qa.json").write_text(json.dumps(offline), encoding="utf-8")
     target["state"] = "normal"
     call("baseline", "approve", "--config", config, "--profile", "desktop", "--run", saved.name,
          "--checkpoint", "button", "--reviewed-sha256", points[1]["images"]["actual"]["sha256"], expected=3)
-    failed, invalid = mixed([5, 9, 5], ["matched", "capture_failed"])
-    assert invalid[1]["component"]["failure"] == "target_state_mismatch" and "images" not in invalid[1]
-    assert not list((failed / "visual/check-button").rglob("*.png"))
+    for node, state, width, reason in [
+        ("ok", "normal", 1, "target_state_mismatch"),
+        ("missing", "disabled", 1, "target_missing"),
+        ("duplicate", "disabled", 1, "target_ambiguous"),
+        ("hidden", "disabled", 1, "target_hidden"),
+        ("outside", "disabled", 1, "target_out_of_bounds"),
+        ("ok", "disabled", 2, "target_size_mismatch"),
+    ]:
+        target.update(id=node, state=state, width=width)
+        failed, invalid = mixed([5, 9, 5], ["matched", "capture_failed"])
+        point = invalid[1]
+        assert point["component"]["failure"] == reason and point["component"]["target"] == target
+        assert "images" not in point and "crop" not in point["component"]
+        assert reason in (failed / "visual-review.html").read_text(encoding="utf-8")
+        assert not list((failed / "visual/check-button").rglob("*.png"))
+        body = json.loads((runs.parent / "run-outbox" / (failed.name + ".json")).read_bytes())["Body"]
+        assert not body["artifacts"] and body["visualCheckpoints"][1]["component"] == point["component"]
+        assert all("images" not in p and "artifacts" not in p for p in body["visualCheckpoints"])

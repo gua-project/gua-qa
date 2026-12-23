@@ -24,6 +24,9 @@ public sealed partial class RunnerClientTests
     {
         var crop = Locate(Button);
         Assert.Equal(new VisualCrop(3, 2, 4, 3), crop);
+        var wide = ComponentCapture.Locate("{\"nodes\":[" + Button + "]}", Disabled with { Width = 6, Height = 4 },
+            18, 8, new(4, 2, 3, 1, 12, 5));
+        Assert.Equal(new VisualCrop(6, 1, 6, 4), wide);
         var rgba = new byte[10 * 8 * 4];
         byte[] Capture()
         {
@@ -159,6 +162,14 @@ public sealed partial class RunnerClientTests
         Assert.Throws<InvalidDataException>(() => Read(actual, comparison, metadata, Write("diff.png", wrongSize)));
         Assert.Throws<InvalidDataException>(() => Read(Write("actual.png", wrongSize), comparison, metadata));
         Write("actual.png", png);
+        var original = File.ReadAllBytes(Path.Combine(directory.FullName, "comparison.json"));
+        var impossible = Write("comparison.json", JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            name = "test-" + key.Name, variant = "env-desktop", width = 1, height = 1,
+            matched = false, differentPixels = 2, reason = "baseline_missing"
+        }));
+        Assert.Throws<InvalidDataException>(() => Read(actual, impossible, metadata));
+        Write("comparison.json", original);
         var checkpoints = Read(actual, comparison, metadata);
         Assert.Equal(actual, checkpoints[0].Images!.Actual);
         var envelope = new ReportEnvelope("abc", "visual", new("desktop", Guid.NewGuid(), "Windows", new string('0', 64)),
@@ -203,6 +214,7 @@ public sealed partial class RunnerClientTests
         queue.PrepareQa(projection, null);
         var outbox = new ArtifactOutbox(locks.FullName, client);
         Task<string> Send(string role) => outbox.SendReviewedVisualAsync("abc", "confirm", role, actual.Sha256);
+        await Assert.ThrowsAsync<InvalidDataException>(() => outbox.SendReviewedAsync("abc", "image", actual.Sha256));
         await Assert.ThrowsAsync<InvalidDataException>(() => Send("actual"));
         await queue.SendQaAsync("abc", client, false, default);
         await Assert.ThrowsAsync<InvalidDataException>(() => Send("expected"));
@@ -213,6 +225,22 @@ public sealed partial class RunnerClientTests
         var saved = File.ReadAllText(local);
         File.WriteAllText(local, saved.Replace("\"disabled\"", "\"normal\""));
         await Assert.ThrowsAsync<InvalidDataException>(() => Send("actual"));
+        // Even with a consistent local digest and manifest, never transmit a
+        // full frame under the crop authorized by the frozen Run.
+        using var stream = new MemoryStream();
+        new StbImageWriteSharp.ImageWriter().WritePng(new byte[10 * 8 * 4], 10, 8,
+            StbImageWriteSharp.ColorComponents.RedGreenBlueAlpha, stream);
+        ArtifactContent.Validate("abc", "image", stream.ToArray());
+        var frame = Write("actual.png", stream.ToArray());
+        var replacement = envelope with
+        {
+            Artifacts = [frame, comparison, metadata],
+            VisualCheckpoints = [checkpoints[0] with { Artifacts = [frame, comparison, metadata], Images = new(frame) }]
+        };
+        File.WriteAllText(local, JsonSerializer.Serialize(replacement, JsonSerializerOptions.Web));
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            outbox.SendReviewedVisualAsync("abc", "confirm", "actual", frame.Sha256));
+        Write("actual.png", png);
         File.WriteAllText(local, saved);
         Assert.Equal(0, reservations);
         await Assert.ThrowsAsync<HttpRequestException>(() => Send("actual"));

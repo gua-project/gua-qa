@@ -57,6 +57,7 @@ internal static class VisualScenarioReport
                     if (hasComponents) images = new(Image("actual.png")!, Image("expected.png") ?? baseline, Image("diff.png"));
                     if (point.Target != null && (record.GetProperty("width").GetInt32() != key.Width ||
                         record.GetProperty("height").GetInt32() != key.Height ||
+                        pixels > (long)key.Width * key.Height ||
                         reason == "pixel_difference" && (pixels == 0 || images?.Diff == null) ||
                         reason == "matched" && pixels != 0))
                         throw new InvalidDataException("Inconsistent component comparison.");
@@ -68,6 +69,8 @@ internal static class VisualScenarioReport
             stopped = reason is "not_run" or "unreachable" or "capture_failed";
             var component = point.Target == null ? null :
                 ReadComponent(report, scenario, point.Target, key, prefix, files, images, baseline);
+            if (component?.Failure != null && reason != "capture_failed")
+                throw new InvalidDataException("Unexpected component failure outside a failed capture.");
             results.Add(new(point.Id, scenario.Environment, key.Width, key.Height,
                 reason switch { "matched" => "passed", "not_run" => "skipped", _ => "failed" },
                 reason, pixels, baseline?.Sha256, files, supplies[point.Id].Branch, supplies[point.Id].SourceCommitSha, supplies[point.Id].Failure)

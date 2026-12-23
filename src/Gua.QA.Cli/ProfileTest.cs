@@ -74,6 +74,15 @@ internal sealed class ProfileTest(Settings settings, string profileId, Profile p
         if (checkpoints != null)
             foreach (var point in checkpoints)
                 Console.WriteLine($"{point.Id}: {point.Status} ({point.Component?.Failure ?? point.Reason})");
+        if (checkpoints?.Any(point => point.Component != null) == true)
+        {
+            try { Console.WriteLine(await VisualReview.WriteAsync(directory, envelope, token)); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // An optional index must never replace the verdict or block the Run outbox.
+                Console.Error.WriteLine("Could not create visual-review.html. See envelope.json for the verified image paths.");
+            }
+        }
         Console.WriteLine(Path.Combine(directory, "result.json"));
         var qa = profile.Test.Type is "ui" or "visual";
         var outbox = new RunOutbox(settings.StateDirectory);

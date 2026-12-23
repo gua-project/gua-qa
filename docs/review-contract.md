@@ -1,13 +1,13 @@
 # 部品画像と Playtest 関連成果物の受け渡し
 
-[QA #60](https://github.com/gua-project/gua-qa/issues/60) と [QA #16](https://github.com/gua-project/gua-qa/issues/16) の送信側仕様です。以下の `component`、Playtest の新しい JSON 種別と関連付け API は **Cloud への提案** です。QA リポジトリではローカル実行と模擬受信まで検証します。受信側の互換対応前は部品を含む Run を `local` で使い、Playtest は添付を送らないでください。未対応の受信側は追加フィールドを拒否する可能性があります。送信キューで確定した本文は再送時も同じです。
+[QA #60](https://github.com/gua-project/gua-qa/issues/60) の部品画像と [QA #16](https://github.com/gua-project/gua-qa/issues/16) の Playtest の送信仕様です。部品画像は対応する Cloud Worker とローカルで結合試験できます。Playtest の追加 JSON 種別と関連付け API は提案段階のため、受信側の対応前に Playtest の添付を送らないでください。
 
 ## 部品画像
 
 [設定例](cli.ja.md#ボタンとメニューを同じ-run-で比較する) ／ [アダプター](../examples/SettingsVisual/ComponentCapture.cs) ／ [Cloud #86](https://github.com/gua-project/gua-cloud/issues/86)
 
 1. `GUA_QA_VISUAL_PLAN` で対象を指定した項目に限り `target`、`frameWidth`、`frameHeight` と任意の `viewport` が加わります。対象の特定・状態判定・描画待ち・切り出し・画素比較はテスト側で行います。
-2. サンプルは Gua 1.5 系の Godot ブリッジで `GetUiTreeJson()` の `bounds` を参照します。型付きノードだけでは矩形を取得できません。画面遷移完了後、同一セッションで新しいフレームを挟んで 3 回、同じ ID・状態・矩形を確認します。UI ツリーと画像の同時取得や部品の単独描画には Gua 側の追加 API が必要です。描画済み矩形に含まれる背景や重なりもレビュー対象です。
+2. サンプルは Gua 1.5 系の Godot ブリッジで `GetUiTreeJson()` の `bounds` を参照します。型付きノードだけでは矩形を取得できません。画面遷移完了後、同一セッションで 3 回、同じ ID・状態・矩形を確認し、間に取得した 2 枚の新しいフレームで切り出し画像が一致するまで待ちます。矩形の外で動く背景は判定に影響しません。矩形内に重なった UI や透過部分に見える背景は写ります。UI ツリーと画像の同時取得や、重なりを除く部品の単独描画には Gua 側の追加 API が必要です。
 3. UI の論理矩形を `viewport` の横・縦の倍率で変換し、左上は切り下げ、右下は切り上げて描画領域のオフセットを加えます。省略時は等倍・原点です。`crop` は撮影画像の左上を基準にした物理ピクセルで、右端・下端は含みません。範囲外を切り詰めたり、失敗時に全画面を保存したりしません。
 4. `visual/check-<id>/target.json` を `kind: "comparison"` で `artifacts.json` に登録します。4 KiB 以内で、成功例は次のとおりです。`comparison.json` と画像は既存の Visual 形式を使います。
 
@@ -23,6 +23,8 @@
 QA は計画と出力の ID・状態・寸法・切り出し範囲、比較結果、PNG の寸法と基準画像のハッシュを照合します。部品を含む Run では `envelope.json` のチェックポイントに `images.actual`、取得できた `images.expected`、`images.diff` が入ります。基準はチェックポイント ID、部品 ID、状態、全画面寸法から生成する `baselineName` と環境、切り出し寸法、ブランチで識別します。受信側では `baselineName` をそのまま使用します。
 
 ### Run v2 の追加情報
+
+先に Cloud の Worker と会員画面を更新します。`GET /api/openapi.json` の `components.schemas.QaRunV2.properties.visualCheckpoints.items.properties.component.anyOf` に `target`、`frameWidth`、`frameHeight`、`environment`、`baselineName` を持つ形式が含まれることを確認します。`targetId`、`state`、`crop` だけの旧形式しか受け取れない場合は `output: "local"` を使ってください。送信キューで確定した本文は再送時も同一です。
 
 以下は `visualCheckpoints[]` の 1 要素です。全画面の項目では `component` が省略されます。ローカルファイル参照、失敗メッセージ本文、画像本体は送りません。
 
@@ -44,7 +46,13 @@ QA は計画と出力の ID・状態・寸法・切り出し範囲、比較結�
 python scripts/test-settings-visual.py --godot <Godot本体> --addon <addons/gua> --components --export ./artifacts/visual-example
 ~~~
 
-明示的に確認した PNG（最大 8 MiB）を同一登録先の送信済み Run に紐付けます。以下のパスは `/api/v1/projects/{project}/runner/` からの相対パスです。
+QA と Cloud の作業ディレクトリが隣り合う場合、QA の Release ビルドと Cloud の `bun install` 後に、QA で次のコマンドを実行できます。第 2 引数は OpenSSL 実行ファイルです。ローカルの一時 Worker に合成画像を使った Run を登録し、最初の応答を失った後の再送、部品の 3 枚の関連付け、全画面が共有されていないことを検証します。最後に部品の承認記録を CLI で取り込み、Cloud 設定を外して再実行し、全画面には差分が残り部品だけが一致することを確認します。
+
+~~~sh
+node scripts/test-local-worker.mjs ../gua-cloud openssl --v2-visual --components
+~~~
+
+明示的に確認した PNG（最大 8 MiB）を同一登録先の送信済み Run に紐付けます。部品画像は `--checkpoint`、`--role` と確認したハッシュを指定して共有します。送信直前にファイルのハッシュと寸法を再検証します。以下のパスは `/api/v1/projects/{project}/runner/` からの相対パスです。
 
 ~~~http
 PUT runs/{runId}/visual-checkpoints/{checkpoint}/images/{role}
