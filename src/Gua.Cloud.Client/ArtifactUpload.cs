@@ -1,12 +1,28 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace Gua.Cloud.Client;
 
 public sealed partial class RunnerCloudClient
 {
+    public async Task AttachVisualImageAsync(string runId, string checkpoint, string role, Guid artifact,
+        bool reviewedForSecrets, CancellationToken token = default)
+    {
+        if (!reviewedForSecrets || !permissions.HasFlag(RunnerPermissions.SubmitRuns))
+            throw new UnauthorizedAccessException("Image sharing requires explicit approval.");
+        if (!Regex.IsMatch(runId, @"\A[A-Za-z0-9_-]{1,128}\z") ||
+            !Regex.IsMatch(checkpoint, @"\A[A-Za-z0-9_-]{1,128}\z") ||
+            role is not ("actual" or "expected" or "diff") || artifact == Guid.Empty)
+            throw new InvalidDataException("Invalid Visual image association.");
+        using var owner = await LockAsync(token);
+        var grant = await ExchangeAsync("runs:write", token);
+        using var response = await RequestAsync(HttpMethod.Put, $"runs/{runId}/visual-checkpoints/{checkpoint}/images/{role}",
+            grant.Access, new { artifact, reviewedForSecrets }, token, HttpStatusCode.Created, HttpStatusCode.OK);
+    }
+
     // Callers supply the approved bytes, never a URL or an upload credential.
     public async Task<string> UploadArtifactAsync(string runId, string kind, ReadOnlyMemory<byte> bytes,
         string approvedSha256, bool reviewedForSecrets, CancellationToken token = default)
@@ -19,11 +35,41 @@ public sealed partial class RunnerCloudClient
         // Keep a private snapshot across token exchange, reservation and PUT.
         byte[] content = bytes.ToArray();
         ArtifactContent.Validate(runId, kind, content);
+        return await UploadSnapshotAsync(runId, kind, content, approvedSha256, token);
+    }
+
+    // Only the validated Reporting path can send the three allow-listed public documents.
+    // They are deliberately unavailable to the generic file/CLI upload path.
+    internal Task<string> UploadPlaytestDocumentAsync(string runId, string kind, byte[] content, string sha256,
+        CancellationToken token)
+    {
+        if (!permissions.HasFlag(RunnerPermissions.SubmitRuns)) throw new UnauthorizedAccessException();
+        if (kind is not ("playtest-timeline" or "playtest-actions" or "playtest-states") ||
+            !Regex.IsMatch(runId, @"\A[A-Za-z0-9][A-Za-z0-9_-]{0,127}\z") || content.Length is 0 or > 16 * 1024 * 1024)
+            throw new InvalidDataException("Invalid Playtest document.");
+        return UploadSnapshotAsync(runId, kind, content, sha256, token);
+    }
+
+    internal async Task AttachPlaytestEvidenceAsync(string runId, JsonElement manifest, CancellationToken token)
+    {
+        if (!permissions.HasFlag(RunnerPermissions.SubmitRuns)) throw new UnauthorizedAccessException();
+        if (!Regex.IsMatch(runId, @"\A[A-Za-z0-9][A-Za-z0-9_-]{0,127}\z") ||
+            manifest.GetProperty("identity").GetProperty("runId").GetString() != runId)
+            throw new InvalidDataException("Invalid Playtest evidence Run.");
+        using var owner = await LockAsync(token);
+        var grant = await ExchangeAsync("runs:write", token);
+        using var response = await RequestAsync(HttpMethod.Put, $"runs/{runId}/playtest-evidence", grant.Access,
+            manifest, token, HttpStatusCode.Created, HttpStatusCode.OK);
+    }
+
+    private async Task<string> UploadSnapshotAsync(string runId, string kind, byte[] content, string approvedSha256,
+        CancellationToken token)
+    {
         string sha256 = Convert.ToHexStringLower(SHA256.HashData(content));
         if (!sha256.Equals(approvedSha256, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Artifact changed since approval.");
         object reservation = kind != "report"
-            ? new { runId, kind, bytes = content.Length, sha256, reviewedForSecrets }
+            ? new { runId, kind, bytes = content.Length, sha256, reviewedForSecrets = true }
             : new { runId, kind, bytes = content.Length, sha256 };
         using var owner = await LockAsync(token);
         var grant = await ExchangeAsync("runs:write", token);

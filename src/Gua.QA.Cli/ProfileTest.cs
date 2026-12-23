@@ -54,18 +54,26 @@ internal sealed class ProfileTest(Settings settings, string profileId, Profile p
         var envelope = new ReportEnvelope(attempt.RunId, profile.Test.Type, environment, context.Product.CommitSha,
             startedAt, finishedAt, exit == 0 ? "passed" : "failed", exit, artifacts,
             cloudAssignment ? attempt.Assignment.JobId : null, cloudAssignment ? attempt.Assignment.AttemptId : null, uiCases, checkpoints);
-        await report.SaveAsync(envelope, token);
-        string stage = Path.Combine(directory, Path.GetRandomFileName());
-        try
+        var playtest = profile.Test.Type == "playtest" && artifacts.Any(a =>
+            a.Kind is "playtest-run" or "playtest-primary" or "playtest-completion" or "playtest-result" or
+            PlaytestEvidence.VideoKind or PlaytestEvidence.TimelineKind or PlaytestEvidence.ActionsKind or PlaytestEvidence.StatesKind);
+        if (playtest)
+            await report.SavePlaytestAsync(envelope with { Artifacts = [] }, token);
+        else
         {
-            await using (var output = new FileStream(stage, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                await JsonSerializer.SerializeAsync(output, result, cancellationToken: token);
-            File.Move(stage, Path.Combine(directory, "result.json"));
+            await report.SaveAsync(envelope, token);
+            string stage = Path.Combine(directory, Path.GetRandomFileName());
+            try
+            {
+                await using (var output = new FileStream(stage, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    await JsonSerializer.SerializeAsync(output, result, cancellationToken: token);
+                File.Move(stage, Path.Combine(directory, "result.json"));
+            }
+            finally { File.Delete(stage); }
         }
-        finally { File.Delete(stage); }
         if (checkpoints != null)
             foreach (var point in checkpoints)
-                Console.WriteLine($"{point.Id}: {point.Status} ({point.Reason})");
+                Console.WriteLine($"{point.Id}: {point.Status} ({point.Component?.Failure ?? point.Reason})");
         Console.WriteLine(Path.Combine(directory, "result.json"));
         var qa = profile.Test.Type is "ui" or "visual";
         var outbox = new RunOutbox(settings.StateDirectory);
@@ -77,18 +85,32 @@ internal sealed class ProfileTest(Settings settings, string profileId, Profile p
             return new(exit);
         }
 
-        if (qa)
+        if (qa || playtest)
         {
+            bool queued = qa;
             try
             {
-                await outbox.SendQaAsync(attempt.RunId, reporter!, false, token, retryLiveJob: cloudAssignment);
+                if (playtest)
+                {
+                    using var source = report.OpenArtifact("cloud-run.json");
+                    var summary = ReadSummary(source, attempt, context.Product, exit, includeReport: false);
+                    await outbox.PreparePlaytestSummaryAsync(summary, reporter!.RegistrationKey, profileId, token);
+                    queued = true;
+                    await PlaytestDelivery.SendSummaryAsync(settings, attempt.RunId, reporter, token);
+                }
+                else await outbox.SendQaAsync(attempt.RunId, reporter!, false, token, retryLiveJob: cloudAssignment);
                 return new(exit, attempt.RunId);
             }
             catch (Exception e) when (!token.IsCancellationRequested && e is (HttpRequestException or IOException or
-                InvalidDataException or UnauthorizedAccessException or OperationCanceledException or NotSupportedException or
+                InvalidDataException or UnauthorizedAccessException or OperationCanceledException or NotSupportedException or JsonException or
                 System.ComponentModel.Win32Exception or System.Security.Cryptography.CryptographicException))
             {
-                Console.Error.WriteLine($"Cloud transfer failed for Run {attempt.RunId}. Retry with 'gua-qa runs retry --config <file> --run {attempt.RunId}'.");
+                if (!queued)
+                {
+                    await report.SaveTransferAsync(TransferStatus.Failed, CancellationToken.None);
+                    Console.Error.WriteLine($"Playtest summary was not queued for Run {attempt.RunId}. Check cloud-run.json and its Run identity.");
+                }
+                else Console.Error.WriteLine($"Cloud transfer failed for Run {attempt.RunId}. Retry with 'gua-qa runs retry --config <file> --run {attempt.RunId}'.");
                 return new(exit);
             }
         }
@@ -122,14 +144,14 @@ internal sealed class ProfileTest(Settings settings, string profileId, Profile p
         start.Environment["GUA_QA_BUILD_SHA256"] = context.Product.Sha256;
         start.Environment["GUA_QA_COMMIT_SHA"] = context.Product.CommitSha ?? "";
         start.Environment["GUA_QA_TRIGGER"] = attempt.Assignment.Trigger ?? "manual";
-        async Task<ArtifactReference?> Prepare(VisualBaseline spec)
+        async Task<ArtifactReference?> Prepare(string id, VisualBaseline spec)
         {
             var supply = await BaselineSupply.ResolveAsync(settings, spec, attempt, baselineReader, start, directory, token);
-            supplies.Add(spec.Name, supply);
+            supplies.Add(id, supply);
             return supply.Image;
         }
         var baselineImage = profile.Test.Baseline is {} baseline
-            ? await Prepare(baseline)
+            ? await Prepare(baseline.Name, baseline)
             : null;
         if (baselineImage != null) baselines.Add(baselineImage);
         start.Environment.Remove("GUA_QA_VISUAL_PLAN");
@@ -138,10 +160,14 @@ internal sealed class ProfileTest(Settings settings, string profileId, Profile p
             var plan = new List<object>();
             foreach (var point in scenario.Checkpoints)
             {
-                var image = await Prepare(scenario.Baseline(point));
+                var image = await Prepare(point.Id, scenario.Baseline(point));
                 if (image != null) baselines.Add(image);
-                plan.Add(new { point.Id, name = start.Environment["GUA_QA_BASELINE_NAME"],
-                    variant = start.Environment["GUA_QA_BASELINE_VARIANT"], sha256 = image?.Sha256 });
+                var name = start.Environment["GUA_QA_BASELINE_NAME"];
+                var variant = start.Environment["GUA_QA_BASELINE_VARIANT"];
+                plan.Add(point.Target == null
+                    ? new { point.Id, name, variant, sha256 = image?.Sha256 }
+                    : new { point.Id, name, variant, sha256 = image?.Sha256, point.Target, scenario.Viewport,
+                        frameWidth = scenario.Width, frameHeight = scenario.Height });
             }
             start.Environment.Remove("GUA_QA_BASELINE_NAME");
             start.Environment.Remove("GUA_QA_BASELINE_VARIANT");
@@ -175,7 +201,7 @@ internal sealed class ProfileTest(Settings settings, string profileId, Profile p
             transferStatus = "Pending", artifacts = Array.Empty<string>(),
             envelope.UiCases,
             visualCheckpoints = envelope.VisualCheckpoints?.Select(p => new { p.Id, p.Status, p.Reason, p.DifferentPixels,
-                p.BaselineSha256, p.BaselineBranch, baselineSourceCommit = p.BaselineSourceCommitSha }) }, QaRunJson)!;
+                p.BaselineSha256, p.BaselineBranch, baselineSourceCommit = p.BaselineSourceCommitSha, p.Component }) }, QaRunJson)!;
         body["postProcessingComplete"] = null;
         return JsonSerializer.SerializeToElement(body);
     }
@@ -202,6 +228,13 @@ internal sealed class ProfileTest(Settings settings, string profileId, Profile p
         VerifiedProduct product, int exit, CancellationToken token)
     {
         using var input = File.OpenRead(Path.Combine(directory, "cloud-run.json"));
+        await client.SubmitRunAsync(ReadSummary(input, attempt, product, exit), token);
+        return new(exit, attempt.RunId);
+    }
+
+    private static JsonElement ReadSummary(FileStream input, JobAttempt attempt, VerifiedProduct product, int exit,
+        bool includeReport = true)
+    {
         if (input.Length > 16384) throw new InvalidDataException("Cloud summary exceeds 16 KiB.");
         var run = JsonSerializer.Deserialize<SharedRun>(input, Settings.Json) ?? throw new InvalidDataException("Missing Cloud summary.");
         if (run.SchemaVersion != 1 || run.RunId != attempt.RunId || run.Cli.RunId != run.RunId ||
@@ -223,7 +256,6 @@ internal sealed class ProfileTest(Settings settings, string profileId, Profile p
             if (run.Report.Bytes <= 0) throw new InvalidDataException("Invalid report size.");
         }
         if (run.TestType != null) throw new InvalidDataException("Cloud summary test type mismatch.");
-        await client.SubmitRunAsync(JsonSerializer.SerializeToElement(run with { UiCases = null }, Settings.Json), token);
-        return new(exit, run.RunId);
+        return JsonSerializer.SerializeToElement(run with { UiCases = null, Report = includeReport ? run.Report : null }, Settings.Json);
     }
 }

@@ -15,12 +15,12 @@ CLI = ROOT / "src/Gua.QA.Cli/bin/Release/net10.0/Gua.QA.Cli.dll"
 ADAPTER = ROOT / "tests/fixtures/BaselineAdapter/bin/Release/net10.0/BaselineAdapter.dll"
 
 
-def png(gray):
+def png(gray, *extra):
     def chunk(kind, data):
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
-    header = struct.pack(">IIBBBBB", 1, 1, 8, 0, 0, 0, 0)
+    header = struct.pack(">IIBBBBB", 1 + len(extra), 1, 8, 0, 0, 0, 0)
     return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
-            + chunk(b"IDAT", zlib.compress(bytes([0, gray]))) + chunk(b"IEND", b""))
+            + chunk(b"IDAT", zlib.compress(bytes([0, gray, *extra]))) + chunk(b"IEND", b""))
 
 
 parser = argparse.ArgumentParser()
@@ -108,3 +108,35 @@ with tempfile.TemporaryDirectory(prefix="gua-visual-") as temp:
     branch_run = compare("matched", ["actual.png"], 0)
     point, = json.loads((branch_run / "envelope.json").read_bytes())["visualCheckpoints"]
     assert (point["baselineBranch"], point["baselineSourceCommitSha"], point["baselineSha256"]) == ("main", commit, first)
+
+    # Drive a mixed full-screen/component Run through the same crop code as the live adapter.
+    test = settings["profiles"]["desktop"]["test"]
+    del test["baseline"]
+    target = {"id": "ok", "state": "disabled", "width": 1, "height": 1}
+    test["scenario"] = {"width": 3, "height": 1, "environment": "pc", "checkpoints": [
+        {"id": "screen"}, {"id": "button", "target": target}]}
+
+    def mixed(pixels, reasons):
+        before = set(runs.iterdir())
+        actual.write_bytes(png(*pixels))
+        call("run", "--config", config, "--profile", "desktop", expected=int(any(r != "matched" for r in reasons)))
+        directory, = set(runs.iterdir()) - before
+        points = json.loads((directory / "envelope.json").read_bytes())["visualCheckpoints"]
+        assert [p["reason"] for p in points] == reasons, points
+        assert "component" not in points[0]
+        return directory, points
+
+    saved, points = mixed([5, 9, 5], ["baseline_missing"] * 2)
+    for p in points:
+        call("baseline", "approve", "--config", config, "--profile", "desktop", "--run", saved.name,
+             "--checkpoint", p["id"], "--reviewed-sha256", p["images"]["actual"]["sha256"])
+    mixed([5, 9, 5], ["matched", "matched"])
+    mixed([6, 9, 7], ["pixel_difference", "matched"])
+    _, changed = mixed([5, 8, 5], ["pixel_difference", "pixel_difference"])
+    assert changed[1]["differentPixels"] == 1 and set(changed[1]["images"]) == {"actual", "expected", "diff"}
+    target["state"] = "normal"
+    call("baseline", "approve", "--config", config, "--profile", "desktop", "--run", saved.name,
+         "--checkpoint", "button", "--reviewed-sha256", points[1]["images"]["actual"]["sha256"], expected=3)
+    failed, invalid = mixed([5, 9, 5], ["matched", "capture_failed"])
+    assert invalid[1]["component"]["failure"] == "target_state_mismatch" and "images" not in invalid[1]
+    assert not list((failed / "visual/check-button").rglob("*.png"))

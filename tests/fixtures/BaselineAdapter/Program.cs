@@ -2,7 +2,10 @@ using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Gua.Core;
+using Gua.Reporting;
+using Gua.Testing.Godot;
 using Gua.Testing.Visual;
+using SettingsVisual;
 
 // Isolated fixture for exercising baseline approval, version selection and reviewed transfers.
 if (args.Length != 1) return 2;
@@ -11,24 +14,56 @@ static string Required(string name) => Environment.GetEnvironmentVariable(name) 
 var output = Required("GUA_QA_OUTPUT");
 var runId = Required("GUA_QA_RUN_ID");
 var images = Path.Combine(output, "comparison");
-byte[] actual = await File.ReadAllBytesAsync(args[0]);
-using var context = new GuaContext();
-context.SetScreenshot("data:image/png;base64," + Convert.ToBase64String(actual),
-    BinaryPrimitives.ReadInt32BigEndian(actual.AsSpan(16)), BinaryPrimitives.ReadInt32BigEndian(actual.AsSpan(20)));
+byte[] frame = await File.ReadAllBytesAsync(args[0]);
+var screenshot = new GuaScreenshot("data:image/png;base64," + Convert.ToBase64String(frame),
+    BinaryPrimitives.ReadInt32BigEndian(frame.AsSpan(16)), BinaryPrimitives.ReadInt32BigEndian(frame.AsSpan(20)));
 int exit = 0;
-try
+if (Environment.GetEnvironmentVariable("GUA_QA_VISUAL_PLAN") is {} plan)
 {
-    await GuaVisualAssertions.ExpectScreenshotAsync(context, Required("GUA_QA_BASELINE_NAME"), new()
+    images = Path.Combine(output, "visual");
+    const string tree = """{"nodes":[{"id":"ok","visible":true,"enabled":false,"bounds":{"x":1,"y":0,"w":1,"h":1}}]}""";
+    foreach (var point in JsonSerializer.Deserialize<Point[]>(await File.ReadAllBytesAsync(plan), JsonSerializerOptions.Web)!)
     {
-        BaselineDirectory = Required("GUA_QA_BASELINE_DIRECTORY"),
-        BaselineVariant = Required("GUA_QA_BASELINE_VARIANT"),
-        FailureDirectory = images
-    });
+        var folder = Directory.CreateDirectory(Path.Combine(images, "check-" + point.Id)).FullName;
+        if (point.Target is not {} target) { await Compare(point.Name, point.Variant, folder, frame); continue; }
+        try
+        {
+            var crop = ComponentCapture.Locate(tree, target, point.FrameWidth, point.FrameHeight, point.Viewport);
+            await Compare(point.Name, point.Variant, folder, ComponentCapture.CropPng(screenshot, crop));
+            await WriteTarget(crop, null);
+        }
+        catch (TargetException error)
+        {
+            await WriteTarget(null, error.Message);
+            exit = 1;
+            break;
+        }
+        Task WriteTarget(VisualCrop? crop, string? failure) => File.WriteAllBytesAsync(Path.Combine(folder, "target.json"),
+            JsonSerializer.SerializeToUtf8Bytes(new VisualCapture(target.Id, target.State, point.FrameWidth, point.FrameHeight,
+                crop, failure), JsonSerializerOptions.Web));
+    }
 }
-catch (InvalidOperationException e)
+else await Compare(Required("GUA_QA_BASELINE_NAME"), Required("GUA_QA_BASELINE_VARIANT"), images, frame);
+
+async Task Compare(string name, string variant, string destination, byte[] actual)
 {
-    Console.Error.WriteLine(e.Message);
-    exit = 1;
+    using var context = new GuaContext();
+    context.SetScreenshot("data:image/png;base64," + Convert.ToBase64String(actual),
+        BinaryPrimitives.ReadInt32BigEndian(actual.AsSpan(16)), BinaryPrimitives.ReadInt32BigEndian(actual.AsSpan(20)));
+    try
+    {
+        await GuaVisualAssertions.ExpectScreenshotAsync(context, name, new()
+        {
+            BaselineDirectory = Required("GUA_QA_BASELINE_DIRECTORY"),
+            BaselineVariant = variant,
+            FailureDirectory = destination
+        });
+    }
+    catch (InvalidOperationException e)
+    {
+        Console.Error.WriteLine(e.Message);
+        exit = 1;
+    }
 }
 var artifacts = new List<object>();
 if (Directory.Exists(images))

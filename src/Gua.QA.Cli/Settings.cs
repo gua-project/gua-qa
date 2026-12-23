@@ -6,6 +6,7 @@ using Gua.Execution;
 using Gua.Execution.Custom;
 using Gua.Execution.Godot;
 using Gua.Execution.Unity;
+using Gua.Reporting;
 
 namespace Gua.QA.Cli;
 
@@ -22,6 +23,13 @@ internal sealed record Settings(int SchemaVersion, string ProductRoot, string St
     internal static Settings Read(string path)
     {
         using var file = File.OpenRead(path);
+        return Read(file);
+    }
+
+    internal string? ConfigurationPath { get; init; }
+
+    internal static Settings Read(FileStream file)
+    {
         if (file.Length > 1024 * 1024) throw new InvalidDataException("Configuration exceeds 1 MiB.");
         var config = JsonSerializer.Deserialize<Settings>(file, Json) ?? throw new InvalidDataException("Empty configuration.");
         if (config.SchemaVersion != 1) throw new InvalidDataException("Expected schemaVersion 1.");
@@ -39,7 +47,7 @@ internal sealed record Settings(int SchemaVersion, string ProductRoot, string St
             if (profile == null) throw new InvalidDataException("Null profile.");
             profile.Validate(config);
         }
-        return config;
+        return config with { ConfigurationPath = file.Name };
     }
 
     internal static void CheckId(string value)
@@ -67,10 +75,20 @@ internal sealed record TestSpec(string Type, string? Executable = null, string[]
     VisualBaseline? Baseline = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] VisualScenario? Scenario = null);
 
-internal sealed record CheckpointSpec(string Id, string? Sha256 = null);
-internal sealed record VisualScenario(string Environment, int Width, int Height, CheckpointSpec[] Checkpoints, string? BaselineBranch = null)
+internal sealed record CheckpointSpec(string Id, string? Sha256 = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] VisualTarget? Target = null);
+internal sealed record VisualScenario(string Environment, int Width, int Height, CheckpointSpec[] Checkpoints, string? BaselineBranch = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] VisualViewport? Viewport = null)
 {
-    public VisualBaseline Baseline(CheckpointSpec point) => new(point.Id, Environment, Width, Height, point.Sha256, BaselineBranch);
+    public VisualBaseline Baseline(CheckpointSpec point)
+    {
+        if (point.Target is not {} target) return new(point.Id, Environment, Width, Height, point.Sha256, BaselineBranch);
+        // Keep the Cloud name within 128 characters even for long IDs. The environment,
+        // branch and physical crop dimensions are already separate parts of the key.
+        var identity = JsonSerializer.SerializeToUtf8Bytes(new { point.Id, targetId = target.Id, target.State, Width, Height });
+        var name = "component-" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(identity));
+        return new(name, Environment, target.Width, target.Height, point.Sha256, BaselineBranch);
+    }
 }
 internal sealed record IosTarget(string Name, string BundleId, string Mode = "launch");
 internal sealed record Profile(Source Source, TestSpec Test, Guid? DeviceId = null, string Output = "local", int TimeoutSeconds = 300,
@@ -103,10 +121,20 @@ internal sealed record Profile(Source Source, TestSpec Test, Guid? DeviceId = nu
         {
             if (Test.Type != "visual" || Test.Baseline != null || scenario.Checkpoints.Length == 0)
                 throw new InvalidDataException("A visual scenario requires checkpoints and cannot specify a single baseline.");
+            if (scenario.Width <= 0 || scenario.Height <= 0) throw new InvalidDataException("Invalid screenshot dimensions.");
+            scenario.Viewport?.Validate(scenario.Width, scenario.Height);
             var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var point in scenario.Checkpoints)
             {
                 if (point == null || !ids.Add(point.Id)) throw new InvalidDataException("Invalid or duplicate checkpoint.");
+                Settings.CheckId(point.Id);
+                if (point.Target is {} target)
+                {
+                    Settings.CheckId(target.Id);
+                    Settings.CheckId(target.State);
+                    new VisualCrop(0, 0, target.Width, target.Height).Validate(
+                        scenario.Viewport?.Width ?? scenario.Width, scenario.Viewport?.Height ?? scenario.Height);
+                }
                 scenario.Baseline(point).Validate();
             }
         }

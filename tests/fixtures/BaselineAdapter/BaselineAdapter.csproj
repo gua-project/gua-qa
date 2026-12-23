@@ -4,6 +4,7 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../../../examples/SettingsVisual/SettingsVisual.csproj" />
     <PackageReference Include="Gua.Testing.Visual" Version="1.5.0" />
   </ItemGroup>
 </Project>
