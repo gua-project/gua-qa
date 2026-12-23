@@ -71,6 +71,60 @@ public sealed partial class RunnerClientTests
         Assert.NotEqual(key, (scene with { Environment = "other" }).Baseline(point));
     }
 
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task FullScreenExpectedUsesOnlyItsOwnSavedBaselineWhenExpectedPngIsAbsent(bool hasBaseline, bool hasExpected)
+    {
+        var report = new LocalReport(Path.Combine(locks.FullName, "runs"), "abc");
+        var png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGMIAAAAUgBR9yHZtwAAAABJRU5ErkJggg==");
+        var sha = Convert.ToHexStringLower(SHA256.HashData(png));
+        ArtifactReference Write(string kind, string path)
+        {
+            var file = Path.Combine(report.DirectoryPath, path);
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            File.WriteAllBytes(file, png);
+            return new("abc", kind, path, png.Length, sha);
+        }
+        List<ArtifactReference> files = [Write("image", "visual/check-menu/actual.png")];
+        if (hasExpected) files.Add(Write("image", "visual/check-menu/expected.png"));
+        var point = new VisualCheckpoint("menu", "pc", 1, 1, "passed", "matched", 0, sha, files);
+        // Identical pixels in another checkpoint or environment do not identify this baseline.
+        List<ArtifactReference> artifacts = [.. files, Write("approved-baseline", "baseline/test-title/env-pc.png"),
+            Write("approved-baseline", "baseline/test-menu/env-mobile.png")];
+        if (hasBaseline) artifacts.Add(Write("approved-baseline", "baseline/test-menu/env-pc.png"));
+        var envelope = new ReportEnvelope("abc", "visual", new("desktop", Guid.NewGuid(), "Windows", sha),
+            null, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, "passed", 0, artifacts, VisualCheckpoints: [point]);
+        await report.SaveAsync(envelope);
+        var artifact = Guid.NewGuid();
+        int reservations = 0, associations = 0;
+        using var client = Client(RunnerPermissions.SubmitRuns, async request =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (path.EndsWith("/token")) return Grant("runs:write");
+            if (path.EndsWith("/runs")) return Json(new { runId = "abc" });
+            if (path.EndsWith("/artifacts"))
+            {
+                reservations++;
+                return Json(new { state = "ready", id = artifact });
+            }
+            Assert.EndsWith("/runs/abc/visual-checkpoints/menu/images/expected", path);
+            Assert.Equal(artifact, (await request.Content!.ReadFromJsonAsync<JsonElement>()).GetProperty("artifact").GetGuid());
+            associations++;
+            return new(HttpStatusCode.OK);
+        });
+        var queue = new RunOutbox(locks.FullName);
+        queue.PrepareQa(ProfileTest.QaRunV2(envelope), null);
+        await queue.SendQaAsync("abc", client, false, default);
+        var outbox = new ArtifactOutbox(locks.FullName, client);
+        Task<string> Send(string digest) => outbox.SendReviewedVisualAsync("abc", "menu", "expected", digest);
+        await Assert.ThrowsAsync<InvalidDataException>(() => Send(new string('a', 64)));
+        if (hasBaseline || hasExpected) Assert.Equal(artifact.ToString(), await Send(sha));
+        else await Assert.ThrowsAsync<InvalidDataException>(() => Send(sha));
+        Assert.Equal(hasBaseline || hasExpected ? (1, 1) : (0, 0), (reservations, associations));
+    }
+
     [Fact]
     public async Task VisualTransmissionBindsOnlyReviewedRoleAndRetriesLostAssociationWithoutChangingRun()
     {

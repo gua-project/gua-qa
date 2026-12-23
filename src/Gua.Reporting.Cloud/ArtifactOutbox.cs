@@ -130,12 +130,17 @@ public sealed class ArtifactOutbox(string stateDirectory, RunnerCloudClient clie
                 "expected" => point.Images?.Expected,
                 _ => point.Images?.Diff
             };
+            // Full-screen-only reports omit Images. A match normally has only actual.png.
+            bool implicitRoles = point.Images == null && point.Component == null;
+            bool useBaseline = implicitRoles && approval.Role == "expected" &&
+                !point.Artifacts.Any(a => a.Kind == "image" && Path.GetFileName(a.Path) == "expected.png");
             matches = matches.Where(a =>
-                (point.Images == null && point.Component == null || image == a) &&
+                (implicitRoles || image == a) &&
                 (point.Component == null || a.Kind == "approved-baseline" ||
                     a.Path.StartsWith($"visual/check-{point.Id}/", StringComparison.Ordinal)) &&
                 (a.Kind == "image" && point.Artifacts.Contains(a) && Path.GetFileName(a.Path) == approval.Role + ".png" ||
-                 a.Kind == "approved-baseline" && approval.Role == "expected" && a == image) &&
+                 a.Kind == "approved-baseline" && approval.Role == "expected" &&
+                    (a == image || useBaseline && a.Path == $"baseline/test-{point.Id}/env-{point.Environment}.png")) &&
                 (approval.Role != "expected" || approval.Sha256.Equals(point.BaselineSha256, StringComparison.OrdinalIgnoreCase)));
         }
         else matches = matches.Where(a => a.Kind == approval.Kind);
