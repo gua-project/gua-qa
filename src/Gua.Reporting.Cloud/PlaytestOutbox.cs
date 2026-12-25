@@ -72,30 +72,29 @@ public sealed partial class RunOutbox
         if (summary.GetProperty("schemaVersion").GetInt32() != 1)
             throw new InvalidDataException("Expected a Playtest v1 summary.");
         var report = Report(runId);
-        var evidence = await report.ReadPlaytestEvidenceAsync(token);
-        if (evidence != null) MatchSummary(summary, evidence.Identity);
-        await ValidateProjectionAsync(report, summary, token);
+        var evidence = await ValidateProjectionAsync(report, summary, token);
         CheckRecording(summary, evidence, required: false);
         PrepareSummary(summary, registration, policyKey);
     }
 
-    private static async Task ValidateProjectionAsync(LocalReport report, JsonElement summary, CancellationToken token)
+    private static async Task<PlaytestEvidence?> ValidateProjectionAsync(LocalReport report, JsonElement summary,
+        CancellationToken token)
     {
-        if (summary.TryGetProperty("recording", out _) || summary.TryGetProperty("playtestProgress", out _))
+        var fields = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var field in summary.EnumerateObject())
+            if (!fields.Add(field.Name)) throw new InvalidDataException("Duplicate Playtest summary field.");
+        var hasProgress = summary.TryGetProperty("playtestProgress", out var progress);
+        var snapshot = await report.ReadPlaytestSnapshotAsync(hasProgress ? progress : null, token);
+        if (snapshot.Identity != null) MatchSummary(summary, snapshot.Identity);
+        snapshot.Progress?.RequireSharingApproval();
+        if (summary.TryGetProperty("recording", out _) || hasProgress)
         {
-            var envelope = await report.ReadEnvelopeAsync(token);
             if (!summary.TryGetProperty("commitSha", out var commit) ||
                 commit.ValueKind is not (JsonValueKind.Null or JsonValueKind.String) ||
-                !string.Equals(commit.GetString(), envelope.CommitSha, StringComparison.OrdinalIgnoreCase))
+                !string.Equals(commit.GetString(), snapshot.Envelope.CommitSha, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Commit mismatch.");
         }
-        if (summary.TryGetProperty("playtestProgress", out var progress))
-        {
-            await report.ValidatePlaytestProgressAsync(progress, token);
-            foreach (var field in new[] { "scenarioId", "definitionVersion", "scenarioSha256" })
-                if (progress.GetProperty(field).GetString() != summary.GetProperty(field).GetString())
-                    throw new InvalidDataException("Scenario mismatch.");
-        }
+        return snapshot.Evidence;
     }
 
     public async Task PrepareReviewedPlaytestAsync(string runId, string registration, string policyKey,
@@ -107,9 +106,8 @@ public sealed partial class RunOutbox
         var summary = PreparedRun(runId, registration, summary: true, requireDelivery: false);
         var report = Report(runId);
         var hash = await EnvelopeHashAsync(report, token);
-        var evidence = await report.ReadPlaytestEvidenceAsync(token) ?? throw new InvalidDataException("Run has no review evidence.");
-        MatchSummary(summary, evidence.Identity);
-        await ValidateProjectionAsync(report, summary, token);
+        var evidence = await ValidateProjectionAsync(report, summary, token)
+            ?? throw new InvalidDataException("Run has no review evidence.");
         var request = new PlaytestSharingRequest(registration, policyKey, evidence.Identity,
             approvals.OrderBy(a => a?.Kind, StringComparer.Ordinal).ToArray());
         var files = Selected(request, evidence);

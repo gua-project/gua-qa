@@ -20,7 +20,11 @@ public sealed record PlaytestAsset(Guid ArtifactId, long Bytes, string Sha256)
 // timestamp, never a position inferred from FPS, PTS, or an engine tick.
 public sealed record PlaytestFrame(int Number, long Pts, long? RunUs, bool GapBefore = false);
 public sealed record PlaytestTimeline(int SchemaVersion, Guid ArtifactId, PlaytestIdentity Identity, PlaytestAsset Video,
-    int Width, int Height, int TimeBaseNumerator, int TimeBaseDenominator, IReadOnlyList<PlaytestFrame> Frames);
+    int Width, int Height, int TimeBaseNumerator, int TimeBaseDenominator, IReadOnlyList<PlaytestFrame> Frames)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? HasAudio { get; init; }
+}
 public sealed record PlaytestAction(string Id, long RunUs, string Kind, string Name);
 public sealed record PlaytestState(string Id, long RunUs, IReadOnlyDictionary<string, JsonElement> Values);
 public sealed record PlaytestTrack<T>(int SchemaVersion, Guid ArtifactId, PlaytestIdentity Identity,
@@ -66,13 +70,14 @@ public sealed partial class LocalReport
 
     // Trust the saved envelope, not a subsequently replaced adapter manifest.
     public async Task<PlaytestEvidence?> ReadPlaytestEvidenceAsync(CancellationToken token = default) =>
-        await VerifyPlaytestAsync(await ReadEnvelopeAsync(token), token);
+        (await VerifyPlaytestAsync(await ReadEnvelopeAsync(token), token)).Evidence;
 
     private static bool PublicId(string? value) => value != null &&
         Regex.IsMatch(value, @"\A[A-Za-z0-9][A-Za-z0-9._-]{0,127}\z");
     private static bool Digest(string? value) => value != null && Regex.IsMatch(value, @"\A[0-9a-f]{64}\z");
 
-    private async Task<PlaytestEvidence?> VerifyPlaytestAsync(ReportEnvelope envelope, CancellationToken token)
+    private async Task<PlaytestSnapshot> VerifyPlaytestAsync(ReportEnvelope envelope, CancellationToken token,
+        bool readIdentity = false, JsonElement? progress = null)
     {
         if (envelope.TestType != "playtest" || envelope.RunId != RunId || envelope.Artifacts.Count is < 4 or > 8)
             throw new InvalidDataException("Expected four Playtest documents and up to four review artifacts.");
@@ -104,7 +109,7 @@ public sealed partial class LocalReport
         {
             using var input = OpenArtifact(file.Path);
             string? documentRun;
-            if (file.Kind == "playtest-run" && assets.Count > 0)
+            if (file.Kind == "playtest-run" && (assets.Count > 0 || readIdentity))
             {
                 var header = await JsonSerializer.DeserializeAsync<DocumentHeader>(input, Json, token);
                 documentRun = header?.RunId;
@@ -113,13 +118,19 @@ public sealed partial class LocalReport
             else documentRun = (await JsonSerializer.DeserializeAsync<RunReference>(input, Json, token))?.RunId;
             if (documentRun != RunId) throw new InvalidDataException("Playtest document belongs to another Run.");
         }
-        if (assets.Count == 0) return null;
+        if (stored == null && assets.Count == 0 && !progress.HasValue) return new(envelope, null, null, null);
         if (stored == null || !PublicId(stored.ScenarioId) || !PublicId(stored.DefinitionVersion) || !PublicId(stored.BuildId) ||
             !Digest(stored.ScenarioSha256) || !Digest(stored.EnvironmentSha256) ||
-            !Digest(envelope.Environment.BuildSha256.ToLowerInvariant()))
+            envelope.Environment.BuildSha256?.ToLowerInvariant() is not {} buildHash || !Digest(buildHash))
             throw new InvalidDataException("Invalid Playtest Scenario or build identity.");
+        if (stored.BuildId.StartsWith("sha256-", StringComparison.Ordinal) && Digest(stored.BuildId[7..]) &&
+            stored.BuildId[7..] != buildHash)
+            throw new InvalidDataException("Pinned Playtest build does not match the report.");
         var identity = new PlaytestIdentity(RunId, stored.ScenarioId, stored.DefinitionVersion, stored.ScenarioSha256,
-            stored.BuildId, stored.EnvironmentSha256, envelope.Environment.BuildSha256.ToLowerInvariant());
+            stored.BuildId, stored.EnvironmentSha256, buildHash);
+
+        var points = progress is {} value ? ParseProgress(value, identity) : null;
+        if (assets.Count == 0) return new(envelope, identity, null, points);
 
         async Task<T> Read<T>(ArtifactReference file)
         {
@@ -173,7 +184,7 @@ public sealed partial class LocalReport
         var states = await Track<PlaytestState>(PlaytestEvidence.StatesKind,
             s => (s.Id, s.RunUs, s.Values.Count is > 0 and <= 128 &&
                 s.Values.All(p => PublicId(p.Key) && PublicValue(p.Value))));
-        return new(identity, assets.Values.ToArray(), timeline, actions, states);
+        return new(envelope, identity, new(identity, assets.Values.ToArray(), timeline, actions, states), points);
     }
 
     private static bool PublicValue(JsonElement value) => value.ValueKind switch
