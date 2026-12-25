@@ -14,7 +14,7 @@ namespace Gua.Cloud.Client.Tests;
 
 public sealed class LocalWorkerIntegrationTests
 {
-    private sealed class WorkerFactAttribute : FactAttribute
+    internal sealed class WorkerFactAttribute : FactAttribute
     {
         public WorkerFactAttribute()
         {
@@ -22,7 +22,7 @@ public sealed class LocalWorkerIntegrationTests
                 Skip = "Requires a disposable local Gua Cloud Worker fixture.";
         }
     }
-    private sealed record Fixture(string Origin, string Project, string Runner, string Registration,
+    internal sealed record Fixture(string Origin, string Project, string Runner, string Registration,
         string Job, string? AnalyticsConfig, bool VerifyLog, string? VisualState, string VideoPath, string CertificateSha256, string CommitSha,
         string? QaV2 = null, string? UiAssembly = null, string? ComponentState = null);
     private sealed class Credential(string secret) : IRunnerCredentialSource
@@ -30,27 +30,32 @@ public sealed class LocalWorkerIntegrationTests
         public byte[] Read(RunnerEndpoint endpoint) => Encoding.ASCII.GetBytes(secret);
     }
 
+    internal static RunnerCloudClient ConnectFixture(Fixture f, RunnerPermissions permission, DirectoryInfo root)
+    {
+        var origin = new Uri(f.Origin);
+        Assert.Equal("https", origin.Scheme);
+        Assert.Equal("127.0.0.1", origin.Host);
+        return new(new(f.Origin, f.Project), f.Runner, permission,
+            new Credential(f.Registration), new HttpClientHandler
+            {
+                AllowAutoRedirect = false, UseCookies = false, UseProxy = false,
+                // Pin only this fixture's loopback leaf. The machine trust store stays untouched.
+                ServerCertificateCustomValidationCallback = (request, leaf, _, errors) =>
+                    request.RequestUri?.Authority == origin.Authority && leaf != null &&
+                    (errors & ~SslPolicyErrors.RemoteCertificateChainErrors) == 0 &&
+                    leaf.GetCertHashString(HashAlgorithmName.SHA256) == f.CertificateSha256
+            }, root.FullName);
+    }
+
     [WorkerFact]
     public async Task CompletesOneLocalWorkerJobWithRegisteredRun()
     {
         string path = Environment.GetEnvironmentVariable("GUA_QA_WORKER_FIXTURE")!;
         var f = JsonSerializer.Deserialize<Fixture>(await File.ReadAllTextAsync(path))!;
-        var origin = new Uri(f.Origin);
-        Assert.Equal("https", origin.Scheme);
-        Assert.Equal("127.0.0.1", origin.Host);
         var root = Directory.CreateTempSubdirectory();
         try
         {
-            RunnerCloudClient Connect(RunnerPermissions permission) => new(new(f.Origin, f.Project), f.Runner, permission,
-                new Credential(f.Registration), new HttpClientHandler
-                {
-                    AllowAutoRedirect = false, UseCookies = false, UseProxy = false,
-                    // Pin only this fixture's loopback leaf. The machine trust store stays untouched.
-                    ServerCertificateCustomValidationCallback = (request, leaf, _, errors) =>
-                        request.RequestUri?.Authority == origin.Authority && leaf != null &&
-                        (errors & ~SslPolicyErrors.RemoteCertificateChainErrors) == 0 &&
-                        leaf.GetCertHashString(HashAlgorithmName.SHA256) == f.CertificateSha256
-                }, root.FullName);
+            RunnerCloudClient Connect(RunnerPermissions permission) => ConnectFixture(f, permission, root);
             using var jobs = Connect(RunnerPermissions.WorkJobs);
             using var reports = Connect(RunnerPermissions.SubmitRuns);
             if (f.ComponentState is {} mixed)

@@ -135,6 +135,20 @@ gua-qa device update --config gua-qa.json --name iphone --device runtime-device.
 | 4 | User cancellation or `cloud-auth register` approval timeout |
 | 5 | Profile timeout |
 
+## Analyze saved runs
+
+In the development build, `gua-qa analyze --run <id> [--compare <id>]` reads saved UI and Visual PNGs or Playtest recordings without starting a game. It defaults to `artifacts/gua-qa`. For other locations, use the original `--config` or pass `--state-directory`. Install ffmpeg and ffprobe on PATH for recordings. The following commands only estimate usage and report missing material.
+
+```sh
+gua-qa analyze --config ./gua-qa.json --run <id>
+gua-qa analyze --config ./gua-qa.json --run <id> --compare <baselineId> --fps 2
+gua-qa analyze --config ./gua-qa.json --run <id> --events input,state,checkpoint --before-seconds 5 --after-seconds 60 --audio
+```
+
+**Adding `--allow-external-ai` sends selected images and sampled frames to OpenAI at your expense.** Audio requires a separate `--audio` opt-in. Provide `GUA_QA_OPENAI_API_KEY` only in the local process environment. Review the visible and audible content first. The default covers the full recording at one frame per second, plus the last sampled frame of each segment. Choose `--fps 1` through `--fps 10`. Only `--events` limits the scope to selected input, event, state change or checkpoint windows. Check `plan.estimate`, `selected`, `excluded`, `gaps` and `warnings` before proceeding.
+
+Post-run analysis is off by default. Append `--analyze` and the desired analysis options to a local `run` command. The test exit code is preserved. Cloud jobs cannot enable paid analysis. The result in `stateDirectory/analysis/<analysisId>.json` keeps observed events, hypotheses, sound, both sides of a comparison and unexamined ranges separate from the verdict. Cloud import requires its own approval and an enabled receiver. See the [local analysis guide and approval example (Japanese)](local-analysis.md).
+
 ## Local reports
 
 When tests finish, QA saves `result.json` and `envelope.json` under `stateDirectory/runs/<runId>/`. The envelope uses `schemaVersion` 1 and records the test type, profile, device ID, target OS, build SHA-256, UTC start and finish times, exit code and outcome. It includes `commitSha` when known and `jobId` and `attemptId` for Cloud assignments.

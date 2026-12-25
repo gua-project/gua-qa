@@ -50,6 +50,15 @@ public sealed class ArtifactOutbox(string stateDirectory, RunnerCloudClient clie
     public Task<string> SendReviewedAsync(string runId, string kind, string sha256, CancellationToken token = default) =>
         SendAsync(new(runId, kind, sha256.ToLowerInvariant()), token);
 
+    internal bool PublishedImage(string runId, AnalysisAsset image, JsonElement summary)
+    {
+        var key = new Approval(runId, "image", image.Sha256, image.Checkpoint, image.Role).Key();
+        var receipt = Path.Combine(Queue, key + ".receipt");
+        if (!File.Exists(receipt) || !Guid.TryParseExact(File.ReadAllText(receipt), "D", out var id) || id == Guid.Empty)
+            return false;
+        return image.Checkpoint != null || summary.GetProperty("artifacts").EnumerateArray().Any(a => a.GetGuid() == id);
+    }
+
     public Task<string> SendReviewedVisualAsync(string runId, string checkpoint, string role, string sha256,
         CancellationToken token = default) =>
         SendAsync(new(runId, "image", sha256.ToLowerInvariant(), checkpoint, role), token);

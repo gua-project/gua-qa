@@ -136,6 +136,20 @@ gua-qa device update --config gua-qa.json --name iphone --device runtime-device.
 | 4 | 利用者による中断、または `cloud-auth register` の承認待ちタイムアウト |
 | 5 | プロファイルの制限時間超過 |
 
+## 保存した Run の解析
+
+開発版の `gua-qa analyze --run <id> [--compare <id>]` はローカルの UI・Visual・Playtest 成果物を検証し、対象区間、欠損、フレーム数と概算料金を表示します。既定の保存先は `artifacts/gua-qa` です。プロファイルで実行した場合は同じ `--config`、または `--state-directory` に保存先を指定してください。録画には PATH 上の ffmpeg と ffprobe を使用します。
+
+```sh
+gua-qa analyze --config ./gua-qa.json --run <id>
+gua-qa analyze --config ./gua-qa.json --run <id> --compare <baselineId> --fps 2
+gua-qa analyze --config ./gua-qa.json --run <id> --events input,state,checkpoint --before-seconds 5 --after-seconds 60 --audio
+```
+
+上の例はオフラインの見積もりです。**`--allow-external-ai` を付けると、選択した画像・フレームと `--audio` で許可した音声を OpenAI に送信し、利用者の API アカウントに料金が発生します。** 端末で `GUA_QA_OPENAI_API_KEY` を設定してください。自動解析は既定で無効です。手元の `run` の末尾に `--analyze` と解析オプションを指定すると、元のテスト終了コードを維持したまま実行後に処理します。
+
+結果は `stateDirectory/analysis/<analysisId>.json` に保存します。Cloud への共有は別途承認が必要です。[入力形式、料金の計算、解析範囲の読み方、送信・再送手順](local-analysis.md)を確認してください。
+
 ## ローカルレポート
 
 テストが終了すると、CLI は `stateDirectory/runs/<runId>/` に従来の `result.json` と共通レポート `envelope.json` を保存します。共通レポートの `schemaVersion` は 1 です。テスト種別、プロファイル、端末 ID、対象 OS、ビルドの SHA-256、開始・終了時刻（UTC）、終了コードと合否を記録します。コミットが特定できる場合は `commitSha`、Cloud から割り当てられた場合は `jobId` と `attemptId` も記録します。

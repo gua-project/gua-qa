@@ -105,9 +105,14 @@ with tempfile.TemporaryDirectory(prefix="gua-visual-") as temp:
         import_record({**record, **mismatch}, 3)
     compare("baseline_missing", ["actual.png"], 1)
     import_record(record, 0)
-    compare("matched", ["actual.png"], 0)
+    matched_run = compare("matched", ["actual.png"], 0)
     actual.write_bytes(png(90))
     diff_run = compare("pixel_difference", ["actual.png", "expected.png", "diff.png"], 1)
+    pair = json.loads(subprocess.check_output(["dotnet", CLI, "analyze", "--run", diff_run.name,
+                                               "--compare", matched_run.name, "--config", config]))
+    assert pair["plan"]["estimate"]["images"] == 2 and pair["plan"]["estimate"]["pairedRequests"] == 1
+    side = pair["plan"]["target"]
+    assert {side["media"][i]["role"] for i in side["excludedImages"]} == {"expected", "diff"}
     if options.export_diff_state:
         shutil.copytree(diff_run, options.export_diff_state / "runs" / diff_run.name)
     approve(hashlib.sha256(actual.read_bytes()).hexdigest())
@@ -157,6 +162,12 @@ with tempfile.TemporaryDirectory(prefix="gua-visual-") as temp:
     mixed([6, 9, 7], ["pixel_difference", "matched"])
     changed_run, changed = mixed([5, 8, 5], ["pixel_difference", "pixel_difference"])
     assert changed[1]["differentPixels"] == 1 and set(changed[1]["images"]) == {"actual", "expected", "diff"}
+    estimate = json.loads(subprocess.check_output(["dotnet", CLI, "analyze", "--run", changed_run.name,
+                                                   "--config", config, "--estimate"]))
+    assert estimate["status"] == "notAnalyzed" and estimate["plan"]["estimate"]["images"] == 6
+    assert {(image["checkpoint"], image["role"], image["sha256"]) for image in estimate["plan"]["target"]["media"]} == {
+        (point["id"], role, image["sha256"]) for point in changed for role, image in point["images"].items()}
+    assert not (runs.parent / "analysis").exists()
     if options.export_component_state:
         dest = options.export_component_state.resolve()
         dest.mkdir(parents=True, exist_ok=False)

@@ -11,7 +11,7 @@ using System.Text.RegularExpressions;
 namespace Gua.Cloud.Client;
 
 [Flags]
-public enum RunnerPermissions { None = 0, SubmitRuns = 1, WorkJobs = 2, ReadBaselines = 4 }
+public enum RunnerPermissions { None = 0, SubmitRuns = 1, WorkJobs = 2, ReadBaselines = 4, SubmitAnalyses = 8 }
 
 public sealed record RunnerIdentity(string Id, string Project, string Name);
 
@@ -48,8 +48,7 @@ public sealed partial class RunnerCloudClient : IDisposable
     public string Project => endpoint.Project;
 
     // Isolate local job receipts across origins, projects and runner registrations.
-    public string RegistrationKey => Convert.ToHexString(SHA256.HashData(
-        Encoding.UTF8.GetBytes(endpoint.CredentialTarget + "/" + runnerId)));
+    public string RegistrationKey => endpoint.RegistrationKey(runnerId);
 
     public async Task<RunnerIdentity> GetSelfAsync(CancellationToken token = default)
     {
@@ -68,6 +67,25 @@ public sealed partial class RunnerCloudClient : IDisposable
         using var reply = await PostAsync(RunnerPermissions.SubmitRuns, "runs", run, token,
             HttpStatusCode.Created, HttpStatusCode.OK);
         if (Field(await ParseAsync(reply, token), "runId") != expected) throw InvalidResponse();
+    }
+
+    internal async Task SubmitAnalysisAsync(string runId, Guid id, JsonElement body,
+        Func<CancellationToken, Task<IAsyncDisposable?>> authorize, CancellationToken token)
+    {
+        if (!permissions.HasFlag(RunnerPermissions.SubmitAnalyses)) throw new UnauthorizedAccessException();
+        using var owner = await LockAsync(token);
+        var grant = await ExchangeAsync("analyses:write", token);
+        using var check = await RequestAsync(HttpMethod.Get, "analysis-capabilities", grant.Access, null, token, HttpStatusCode.OK);
+        var capability = await ParseAsync(check, token);
+        if (Field(capability, "project") != Project || Field(capability, "runnerId") != grant.Id ||
+            !capability.TryGetProperty("schemaVersion", out var version) || version.GetInt32() != 1 ||
+            !capability.TryGetProperty("qaAnalysis", out var enabled) || enabled.ValueKind != JsonValueKind.True)
+            throw new UnauthorizedAccessException("Analysis import unavailable.");
+        // A previous consent or a successful capability check alone is never a grant to send.
+        await using var lease = await authorize(token) ?? throw new UnauthorizedAccessException();
+        using var reply = await RequestAsync(HttpMethod.Put, $"runs/{runId}/analyses/{id:D}", grant.Access,
+            body, token, HttpStatusCode.Created, HttpStatusCode.OK);
+        if (Field(await ParseAsync(reply, token), "analysisId") != id.ToString("D")) throw InvalidResponse();
     }
 
     public async Task<JsonElement?> ClaimAsync(JsonElement advertisement, CancellationToken token = default)

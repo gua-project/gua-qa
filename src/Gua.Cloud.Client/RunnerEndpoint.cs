@@ -27,6 +27,8 @@ public sealed class RunnerEndpoint
 
     public string Project { get; }
     public string CredentialTarget { get; }
+    public string RegistrationKey(string? runnerId) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(CredentialTarget + "/" + runnerId)));
     internal Uri Root { get; }
     internal string LockName { get; }
 }

@@ -19,9 +19,12 @@ const qa = fileURLToPath(new URL("../", import.meta.url));
 const dir = mkdtempSync(join(tmpdir(), "gua-local-worker-"));
 process.chdir(cloud);
 const config = JSON.parse(readFileSync("wrangler.json"));
+const local = config.env?.development ?? config;
 const { createTestHarness } = createRequire(join(cloud, "package.json"))("wrangler");
 const harness = createTestHarness({ workers: [{ config: { name: "qa-phase1", main: config.main,
-  compatibility_date: config.compatibility_date, d1_databases: config.d1_databases, r2_buckets: config.r2_buckets } }] });
+  compatibility_date: config.compatibility_date, d1_databases: local.d1_databases, r2_buckets: local.r2_buckets } }] });
+const analyses = new Map();
+let testingAnalysis = false;
 const qaV2 = process.argv.slice(4).find(a => ["--v2-ui", "--v2-visual"].includes(a))?.slice(5);
 const submissions = new Map();
 let server;
@@ -46,7 +49,14 @@ try {
       for await (const part of req) body.push(part);
       const reply = await worker.fetch(origin + req.url, { method: req.method, headers: req.headers,
         body: body.length ? Buffer.concat(body) : undefined });
-      if (qaV2 && req.method === "POST" && req.url.endsWith("/runner/runs") && reply.ok) {
+      if (req.method === "PUT" && req.url.includes("/analyses/") && reply.ok) {
+        const bytes = Buffer.concat(body);
+        const previous = analyses.get(req.url) ?? [];
+        previous.push(bytes);
+        analyses.set(req.url, previous);
+        if (previous.length === 1) { res.writeHead(502); res.end(); return; }
+      }
+      if (qaV2 && !testingAnalysis && req.method === "POST" && req.url.endsWith("/runner/runs") && reply.ok) {
         const bytes = Buffer.concat(body);
         const { runId } = JSON.parse(bytes);
         const previous = submissions.get(runId) ?? [];
@@ -277,6 +287,27 @@ try {
     }
   }
   console.log("Verified one completed attempt linked to one submitted run.");
+  if (process.argv.slice(4).includes("--analysis")) {
+    testingAnalysis = true;
+    await db.prepare("INSERT INTO organization_plans(org,plan,generation) VALUES(?, 'team', 'current')").bind(org.id).run();
+    const test = spawn("dotnet", ["test", "tests/Gua.Cloud.Client.Tests", "-c", "Release", "--no-build",
+      "--filter", "FullyQualifiedName~AnalysisWorkerRoundTrip"],
+      { cwd: qa, env: { ...process.env, GUA_QA_WORKER_FIXTURE: fixture }, windowsHide: true, stdio: "inherit" });
+    assert.equal((await once(test, "close"))[0], 0);
+    assert.equal(analyses.size, 2);
+    for (const attempts of analyses.values()) {
+      assert.equal(attempts.length, 2);
+      assert.deepEqual(attempts[0], attempts[1]);
+      const body = JSON.parse(attempts[0]);
+      assert.doesNotMatch(attempts[0].toString(), /private-|sk-local-|action-1|state-3|menu\.1|data:image|data:audio/);
+      const url = origin + "/api/v1/projects/" + project.id + "/run-history/" + body.target.runId + "/analyses";
+      assert.equal((await worker.fetch(url)).status, 401);
+      const stored = await worker.fetch(url, { headers: member });
+      assert.equal(stored.status, 200);
+      assert.deepEqual(await stored.json(), body);
+    }
+    console.log("Verified an image description and paired Playtest analysis, including lost acknowledgements.");
+  }
 } finally {
   if (server?.listening) await new Promise(done => server.close(done));
   try { await harness.close(); } finally { rmSync(dir, { recursive: true, force: true }); }

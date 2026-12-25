@@ -165,4 +165,4 @@ Windows、.NET SDK 10.0.401 で Release 166件成功、失敗0件、Unity・Godo
 
 - [Playtest #92](https://github.com/gua-project/gua-playtest/issues/92) で次の公開版への参照切替、実際の旧キュー処理、旧 Run の閲覧・Replay 回帰を確認します。
 - [Playtest #99](https://github.com/gua-project/gua-playtest/issues/99) と [QA #16](https://github.com/gua-project/gua-qa/issues/16) で実録画・音声申告・実到達回を受け渡し、Cloud の指定フレームから操作・状態に辿れることを確認します。宝箱 fixture の模擬通信では本番配備や実端末の時刻同期は検証できません。
-- QA #65 の外部 AI 利用と、[Cloud #97](https://github.com/gua-project/gua-cloud/issues/97) 配備後の権限別の解析結果取り込みは別途検証します。通常の Run と録画のキューには解析結果を追加しません。
+- [QA #65 のローカル解析](local-analysis.md)は、保存済み Run では `ReadPlaytestSnapshotAsync`、QA の envelope 作成前の録画引き渡しでは `ReadPreparedPlaytestAsync` を使います。後者はローカル閲覧専用です。通常の Run と録画のキューには解析結果を追加しません。外部 AI の実費実行と [Cloud #97](https://github.com/gua-project/gua-cloud/issues/97) の本番配備後の確認は別途必要です。

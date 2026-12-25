@@ -4,6 +4,8 @@
 
 Gua QA は、ゲームを起動してテストを実行し、その結果を記録する .NET ツールです。[Gua](https://core.gua-project.dev/) はゲームの UI を操作・観測する機能を提供し、Gua QA は「どのビルドを、どの端末で、どのテストにかけるか」を管理します。Gua.Testing で書いた UI テストや、Gua.Testing.Visual によるスクリーンショット比較を実行できます。ローカルで完結でき、チームで結果を共有したいときは Gua Cloud に接続できます。
 
+開発版では、ゲームを再起動せずに [保存済み Run の画像・録画を解析](docs/local-analysis.md)できます。`gua-qa analyze --run <id>` は端末内で見積もりを表示します。OpenAI への送信と利用者負担の解析には明示的な許可が必要です。Gua Cloud の契約は不要です。
+
 ## 導入する
 
 [リリース一覧](https://github.com/gua-project/gua-qa/releases)で配布版を確認できます。パッケージマネージャーを使う場合は、各カタログへの反映状況を確認してください。

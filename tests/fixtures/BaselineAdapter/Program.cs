@@ -8,6 +8,12 @@ using Gua.Testing.Visual;
 using SettingsVisual;
 
 // Isolated fixture for exercising baseline approval, version selection and reviewed transfers.
+if (args is ["analysis-game", var marker])
+{
+    File.AppendAllText(marker, Environment.GetEnvironmentVariable("GUA_QA_OPENAI_API_KEY") == null ? "game\n" : "leaked\n");
+    File.WriteAllText(marker + ".ready", "");
+    return 0;
+}
 if (args.Length != 1) return 2;
 static string Required(string name) => Environment.GetEnvironmentVariable(name) ??
     throw new InvalidOperationException("Missing " + name);

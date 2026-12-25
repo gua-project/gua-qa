@@ -30,7 +30,7 @@ internal static class PlaytestDelivery
         new RunOutbox(settings.StateDirectory).SendSummaryAsync(runId, client,
             (body, profileId, cancellation) => Task.FromResult<IAsyncDisposable?>(HoldProfile(settings, profileId, body.TryGetProperty("recording", out _))), token);
 
-    private sealed class Lease(FileStream config, FileStream approval) : IAsyncDisposable
+    internal sealed class Lease(FileStream config, FileStream approval) : IAsyncDisposable
     {
         public async ValueTask DisposeAsync()
         {
@@ -39,7 +39,7 @@ internal static class PlaytestDelivery
         }
     }
 
-    private static void CheckApprovalPath(string runs, string path)
+    internal static void CheckApprovalPath(string runs, string path)
     {
         static bool Inside(string parent, string child)
         {
@@ -51,10 +51,10 @@ internal static class PlaytestDelivery
         // A link in the approval path could point back into a Run. Stop at the
         // common ancestor so system aliases shared by both paths are harmless.
         if (File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
-            throw new InvalidDataException("Linked Playtest approval.");
+            throw new InvalidDataException("Linked approval.");
         for (var parent = new FileInfo(path).Directory; parent != null && !Inside(parent.FullName, runs); parent = parent.Parent)
             if (parent.Attributes.HasFlag(FileAttributes.ReparsePoint))
-                throw new InvalidDataException("Linked Playtest approval.");
+                throw new InvalidDataException("Linked approval.");
     }
 
     internal static async Task DeliverAsync(Settings settings, string runId, RunnerCloudClient client,
