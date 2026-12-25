@@ -16,6 +16,22 @@ dotnet add package Gua.Reporting.Cloud --version "[1.0.1]"
 
 [実行例](https://github.com/gua-project/gua-qa/blob/gua-qa-v1.0.1/tests/Reporting.Consumer.cs) を Program.cs として保存し、`dotnet run` で実行します。架空の4文書を作成し、保存とキュー再読込まで確認します。ネットワークに Run を送りません。
 
+### 公開版と開発版の差分
+
+| 利用元 | 利用できる機能 |
+| --- | --- |
+| NuGet.org 1.0.1（[#59](https://github.com/gua-project/gua-qa/pull/59)） | 4文書の参照照合、結果を保持した保存、転送状態、RunOutbox の PrepareSummary、PendingSummaryIds、SendSummaryAsync |
+| [main 562c29e](https://github.com/gua-project/gua-qa/commit/562c29e2c190dd585e1eccc605860f6b412a51cf)（[#61](https://github.com/gua-project/gua-qa/pull/61)・[#64](https://github.com/gua-project/gua-qa/pull/64)） | 文書内の Run ID、録画・時刻索引・履歴の検証と承認済み転送、PlaytestProgressV1 の共有検証 |
+| この開発版 | 型付き ReadPlaytestSnapshotAsync、音声の有無、録画なしのビルド・環境照合。1.1.0-local.62 は検証用の版番号 |
+
+[独立アプリ](../tests/Reporting.Consumer.cs) は両方の復元経路を試験します。開発版を試す場合は QA のルートで以下を実行します。3パッケージを同じ版で作り、参照側には Reporting.Cloud だけを指定します。
+
+~~~powershell
+dotnet pack Gua.QA.slnx -c Release -p:Version=1.1.0-local.62 -o artifacts/feed
+./scripts/Test-ReportingPackages.ps1 -Source (Resolve-Path artifacts/feed) -Version 1.1.0-local.62
+./scripts/Test-ReportingPackages.ps1 -Version 1.0.1
+~~~
+
 ## 既存 Run の保存と送信
 
 `runsDirectory/<runId>` に保存済みの4文書と artifacts.json を置き、Runner 専用の書き込み領域を stateDirectory に指定します。次は組み込み側の処理例です。envelope の TestType は playtest、Artifacts は空配列にします。判定、終了値、環境は Playtest が確定します。
@@ -54,6 +70,26 @@ if (evidence?.Timeline is { Frames.Count: > 1 })
 ~~~
 
 サマリーを共有する場合は、上の `PrepareSummary` の代わりに `await queue.PreparePlaytestSummaryAsync(summary, client.RegistrationKey, policyKey, token)` を使います。呼び出し元が検証した v1 サマリーの Run、Scenario、版、ビルドと環境を追加成果物と照合し、本文を固定します。CLI は 4 文書のマニフェストを使う場合に `report` を `null` とします。`SendSummaryAsync` は添付を転送しません。
+
+## 保存済み Run と到達履歴をローカルで読む
+
+[Playtest #92](https://github.com/gua-project/gua-playtest/issues/92) から、選別済みの `playtestProgress` オブジェクトだけを JsonElement で渡します。省略時は履歴を推測しません。保存済みの envelope と成果物を照合し、指定された履歴の形式・Run・Scenario 版とハッシュを検証します。個々の到達の真偽と参照先の選定は Playtest が担当します。渡した JSON 自体は保存されません。
+
+~~~csharp
+var snapshot = await report.ReadPlaytestSnapshotAsync(progress, token);
+bool? hasAudio = snapshot.Evidence?.Timeline?.HasAudio;
+foreach (var point in snapshot.Progress!.Checkpoints)
+{
+    Console.WriteLine($"{point.Order} {point.Id} {point.Status} {point.ReachCount}");
+    foreach (var reach in point.Reaches)
+        Console.WriteLine($"{reach.RunUs} {reach.SyncKey} {reach.Action?.Name} {reach.State?.Name}");
+}
+~~~
+
+- ローカルでは `approvedForSharing` と `reviewedForSecrets` が false でも読めます。共有には両方が true の投影と、送信ごとの同意確認が必要です。共有時は `PreparePlaytestSummaryAsync` を使います。汎用の `PrepareSummary` は本文を呼び出し側で検証済みの場合に限ります。
+- `PlaytestProgress` は `JsonSerializerOptions.Web` で JSON に戻せます。初期成立を含む回数、時刻不明の null、非共有項目による定義順の欠番、`historyOmitted` を保持します。省略した回の時刻や syncKey を生成しません。
+- 録画のない Run でも identity があればビルドと環境を照合します。旧 Run で identity がない場合は履歴や添付を関連付けられません。従来の4文書だけの保存と閲覧は継続できます。
+- [QA #65](https://github.com/gua-project/gua-qa/issues/65) では比較対象ごとに読み、各 Identity と成果物 ID・ハッシュを保持してください。索引の任意の `hasAudio` は収録側の申告で true は音声あり、false はなし、省略時は不明です。Cloud 用の索引には追加しません。読取処理は録画、外部 AI 送信、課金、解析結果の共有を許可しません。
 
 ## 添付の共有許可
 
@@ -120,3 +156,13 @@ QA CLI は従来の run-outbox とロック、送信済み記録を引き継ぎ�
 Windows、.NET SDK 10.0.401、候補版 1.1.0 のローカルフィードで、空のキャッシュから Reporting.Cloud の直接参照と推移依存2件を復元し、実行例と CLI インストール試験が成功しました。Playtest ba00990 のクリックと候補試行の保存データ各1件をコピーし、両方で4参照の保存、転送失敗後の result.json のハッシュ一致、primary.json の1バイト改変の拒否を確認しました。公開版 1.0.1 は [verify-reporting](https://github.com/gua-project/gua-qa/actions/runs/49210009763/job/151409520761) に成功しました。Windows で `./scripts/Test-ReportingPackages.ps1 -Version 1.0.1` を使い、NuGet.org から新規プロジェクトに復元し、4文書の保存とキューの再読込を再確認しました。
 
 今回の #16・#57 の検証では、Windows と .NET SDK 10.0.401 で Release テストが157件成功し、失敗は0件でした。Unity・Godot のエクスポートとローカル Worker の Job 試験はスキップしました。ローカルパッケージ 1.1.0-local.17 の新規プロジェクトでの復元・実行、合成 VFR 動画の往復、[Cloud 2d990d66](https://github.com/gua-project/gua-cloud/tree/2d990d66d3d119a12ae1a90da60939c849e99c2e) の受信スキーマ・MP4 検証関数による照合に成功しました。HTTP と R2 は模擬実装です。実 Scenario と本番 Cloud での再生確認は未実施です。
+
+### #57・#62 の再検証
+
+Windows、.NET SDK 10.0.401 で Release 166件成功、失敗0件、Unity・Godot エクスポートとローカル Worker の3件はスキップしました。NuGet.org 1.0.1 とローカル 1.1.0-local.62 を別々の空キャッシュから復元して実行し、両 Reporting パッケージの SDK Package Validation（基準 1.0.1）とローカル CLI インストール試験に成功しました。公開版の実行例は4文書とキューを、開発版はさらに初期成立の履歴を検証します。
+
+### 未確認の結合条件
+
+- [Playtest #92](https://github.com/gua-project/gua-playtest/issues/92) で次の公開版への参照切替、実際の旧キュー処理、旧 Run の閲覧・Replay 回帰を確認します。
+- [Playtest #99](https://github.com/gua-project/gua-playtest/issues/99) と [QA #16](https://github.com/gua-project/gua-qa/issues/16) で実録画・音声申告・実到達回を受け渡し、Cloud の指定フレームから操作・状態に辿れることを確認します。宝箱 fixture の模擬通信では本番配備や実端末の時刻同期は検証できません。
+- QA #65 の外部 AI 利用と、[Cloud #97](https://github.com/gua-project/gua-cloud/issues/97) 配備後の権限別の解析結果取り込みは別途検証します。通常の Run と録画のキューには解析結果を追加しません。

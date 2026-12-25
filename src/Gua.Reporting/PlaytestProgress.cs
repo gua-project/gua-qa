@@ -1,23 +1,56 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
 namespace Gua.Reporting;
 
+public sealed record PlaytestSnapshot(ReportEnvelope Envelope, PlaytestIdentity? Identity,
+    PlaytestEvidence? Evidence, PlaytestProgress? Progress);
+
+public sealed record PlaytestDisplay(
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Name = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Description = null);
+public sealed record PlaytestObservation(string Name, long RunUs);
+public sealed record PlaytestReach(long RunUs,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SyncKey = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PlaytestObservation? Action = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PlaytestObservation? State = null);
+public sealed record PlaytestCheckpoint(string Id, int Order, string Status, bool? InitiallySatisfied, long? FirstRunUs,
+    long? LastRunUs, int ReachCount, IReadOnlyList<PlaytestReach> Reaches,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool HistoryOmitted = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Name = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Description = null);
+public sealed record PlaytestProgress(int SchemaVersion, string RunId, string ScenarioId, string DefinitionVersion,
+    string ScenarioSha256, bool ApprovedForSharing, bool ReviewedForSecrets, IReadOnlyList<PlaytestCheckpoint> Checkpoints,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? StartedAt = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Mode = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Planner = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PlaytestDisplay? Scenario = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PlaytestDisplay? Goal = null)
+{
+    public void RequireSharingApproval()
+    {
+        if (!ApprovedForSharing || !ReviewedForSecrets)
+            throw new InvalidDataException("Playtest progress was not approved for sharing.");
+    }
+}
+
 public sealed partial class LocalReport
 {
-    private sealed record Display(string? Name = null, string? Description = null);
-    private sealed record Observation(string Name, long RunUs);
-    private sealed record Reach(long RunUs, string? SyncKey = null, Observation? Action = null, Observation? State = null);
-    private sealed record Point(string Id, int Order, string Status, bool? InitiallySatisfied, long? FirstRunUs,
-        long? LastRunUs, int ReachCount, Reach[] Reaches, bool HistoryOmitted = false,
-        string? Name = null, string? Description = null);
-    private sealed record Progress(int SchemaVersion, string RunId, string ScenarioId, string DefinitionVersion,
-        string ScenarioSha256, bool ApprovedForSharing, bool ReviewedForSecrets, Point[] Checkpoints,
-        string? StartedAt = null, string? Mode = null, string? Planner = null, Display? Scenario = null, Display? Goal = null);
-
     // Playtest selects the public projection. No conditions or private state are evaluated here.
     public async Task ValidatePlaytestProgressAsync(JsonElement progress, CancellationToken token = default)
+    {
+        var snapshot = await ReadPlaytestSnapshotAsync(progress, token);
+        snapshot.Progress!.RequireSharingApproval();
+    }
+
+    // The optional projection is supplied by Playtest. Reading locally grants no sharing permission.
+    public async Task<PlaytestSnapshot> ReadPlaytestSnapshotAsync(JsonElement? progress = null,
+        CancellationToken token = default) =>
+        await VerifyPlaytestAsync(await ReadEnvelopeAsync(token), token, readIdentity: true, progress: progress);
+
+    private static PlaytestProgress ParseProgress(JsonElement progress, PlaytestIdentity identity)
     {
         static void Require(bool valid)
         {
@@ -44,21 +77,17 @@ public sealed partial class LocalReport
         var bytes = JsonSerializer.SerializeToUtf8Bytes(progress, new JsonSerializerOptions
             { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
         Require(bytes.Length <= 128 * 1024);
-        var p = JsonSerializer.Deserialize<Progress>(bytes, EvidenceJson) ?? throw new InvalidDataException();
-        Require(p.SchemaVersion == 1 && p.RunId == RunId && p.ApprovedForSharing && p.ReviewedForSecrets &&
+        var p = JsonSerializer.Deserialize<PlaytestProgress>(bytes, EvidenceJson) ?? throw new InvalidDataException();
+        Require(p.SchemaVersion == 1 && PublicId(p.RunId) && p.RunId == identity.RunId &&
             PublicId(p.ScenarioId) && PublicId(p.DefinitionVersion) && Digest(p.ScenarioSha256) &&
-            p.Checkpoints.Length <= 128 && p.Mode is null or "Explore" or "Replay" &&
+            p.Checkpoints.Count <= 128 && p.Mode is null or "Explore" or "Replay" &&
             (p.Planner == null || PublicId(p.Planner)) &&
             (p.StartedAt == null || DateTimeOffset.TryParseExact(p.StartedAt, "yyyy-MM-dd'T'HH:mm:ss.fff'Z'",
                 CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out _)));
         foreach (var display in new[] { p.Scenario, p.Goal })
             Require(Text(display?.Name, 128) && Text(display?.Description, 1000, true));
-        var envelope = await ReadEnvelopeAsync(token);
-        await VerifyPlaytestAsync(envelope, token);
-        using var file = OpenArtifact("run.json");
-        var header = await JsonSerializer.DeserializeAsync<DocumentHeader>(file, Json, token);
-        Require(header?.Identity is {} id && id.ScenarioId == p.ScenarioId &&
-            id.DefinitionVersion == p.DefinitionVersion && id.ScenarioSha256 == p.ScenarioSha256);
+        Require(identity.ScenarioId == p.ScenarioId && identity.DefinitionVersion == p.DefinitionVersion &&
+            identity.ScenarioSha256 == p.ScenarioSha256);
 
         int order = 0;
         var ids = new HashSet<string>();
@@ -70,8 +99,8 @@ public sealed partial class LocalReport
                 Text(point.Name, 128) && Text(point.Description, 1000, true));
             order = point.Order;
             var count = point.ReachCount;
-            Require(count is >= 0 and <= 1_000_000 && point.Reaches.Length <= 128 &&
-                (point.HistoryOmitted ? point.Reaches.Length < count : point.Reaches.Length == count));
+            Require(count is >= 0 and <= 1_000_000 && point.Reaches.Count <= 128 &&
+                (point.HistoryOmitted ? point.Reaches.Count < count : point.Reaches.Count == count));
             Require(point.Status switch
             {
                 "initial" => point.InitiallySatisfied == true && count > 0,
@@ -85,7 +114,7 @@ public sealed partial class LocalReport
             var last = point.LastRunUs;
             if (first == null || last == null)
             {
-                Require(first == last && point.Reaches.Length == 0);
+                Require(first == last && point.Reaches.Count == 0);
                 continue;
             }
             Require(count > 0 && Time(first) && Time(last) && (count == 1 ? first == last : last - first >= count - 1));
@@ -99,7 +128,8 @@ public sealed partial class LocalReport
                     Require(reference == null || PublicId(reference.Name) && Time(reference.RunUs) && reference.RunUs <= reach.RunUs);
                 previous = reach.RunUs;
             }
-            if (previous >= 0) Require(point.HistoryOmitted ? last - previous >= count - point.Reaches.Length : previous == last);
+            if (previous >= 0) Require(point.HistoryOmitted ? last - previous >= count - point.Reaches.Count : previous == last);
         }
+        return p;
     }
 }
