@@ -106,7 +106,7 @@ $result.scenes[0].target.references
 
 ## 確認済みの説明だけを Cloud に送る
 
-この手順は任意です。管理者は先に [Cloud #97](https://github.com/gua-project/gua-cloud/issues/97) の受信側を配備します。D1 の `0031_qa_analyses.sql` を適用し、対応 Worker を配備してから QA の送信を有効にします。現在の Team・Studio で `qaAnalysis` が利用でき、同じプロジェクトと Runner に両側の Run と対象素材が共有済みであることが必要です。解析は Cloud の AI 実行枠を使いません。
+この手順は任意です。管理者は先に [Cloud #97](https://github.com/gua-project/gua-cloud/issues/97) の受信側を配備します。D1 の `0032_qa_analyses.sql` までを適用し、対応 Worker を配備します。`GET /api/v1/status` の `schemaVersion` が 32 であることを確認してから QA の送信を有効にします。現在の Team・Studio で `qaAnalysis` が利用でき、同じプロジェクトと Runner に両側の Run と対象素材が共有済みであることが必要です。解析は Cloud の AI 実行枠を使いません。
 
 1. [通常の Run、確認済み画像または Playtest の録画・索引](cli.ja.md)を従来の手順で送ります。Checkpoint 画像は `--checkpoint`・`--role` を使います。解析の送信が素材を自動で追加することはありません。
 2. ローカルの `completed` または `partial` の JSON を読み、説明文や推測に秘密・個人情報が含まれないことを確認します。次の例を `runs/` の外、アダプターが書き込めない場所に置きます。ID は実際のものに、`sha256` は CLI が表示した結果ファイルの64桁の小文字ハッシュに、`cloud` は設定の内容に置き換えます。比較の場合は同じ結果ファイル内の両側を確認してください。
