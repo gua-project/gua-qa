@@ -4,6 +4,8 @@
 
 Gua QA launches games, runs tests and records results. [Gua](https://core.gua-project.dev/) lets tests interact with the game UI. Gua QA selects the build, device and tests for each run. Run Gua.Testing UI tests and Gua.Testing.Visual screenshot comparisons locally, or share results with your team through Gua Cloud.
 
+The development build can [analyze images and recordings from saved runs](https://github.com/gua-project/gua-qa/blob/main/docs/cli.md#analyze-saved-runs) without restarting the game. `gua-qa analyze --run <id>` estimates usage offline. Sending media to OpenAI requires explicit consent and uses your own API account. No Gua Cloud subscription is required.
+
 ## Install the CLI
 
 Check the [releases](https://github.com/gua-project/gua-qa/releases) for available builds. Package managers may take longer to list a release.

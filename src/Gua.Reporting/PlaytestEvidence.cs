@@ -79,13 +79,36 @@ public sealed partial class LocalReport
     private async Task<PlaytestSnapshot> VerifyPlaytestAsync(ReportEnvelope envelope, CancellationToken token,
         bool readIdentity = false, JsonElement? progress = null)
     {
-        if (envelope.TestType != "playtest" || envelope.RunId != RunId || envelope.Artifacts.Count is < 4 or > 8)
+        if (envelope.TestType != "playtest" || envelope.RunId != RunId)
+            throw new InvalidDataException("Expected a Playtest envelope for this Run.");
+        var result = await VerifyPlaytestFilesAsync(envelope.Artifacts, envelope.Environment.BuildSha256 ?? "",
+            readIdentity, progress, token);
+        return new(envelope, result.Identity, result.Evidence, result.Progress);
+    }
+
+    // A Playtest #99 handoff has the four documents and the recording, but no QA verdict or receipt yet.
+    // Read it without creating an envelope, approving a transfer, or modifying the source directory.
+    public async Task<(PlaytestEvidence Evidence, PlaytestProgress? Progress)> ReadPreparedPlaytestAsync(
+        JsonElement? progress = null, CancellationToken token = default)
+    {
+        if (File.Exists(Path.Combine(DirectoryPath, "envelope.json")))
+            throw new InvalidDataException("Use ReadPlaytestSnapshotAsync for a saved QA Run.");
+        var result = await VerifyPlaytestFilesAsync(await ReadAdapterArtifactsAsync(token), null, true, progress, token);
+        if (result.Evidence?.Timeline == null) throw new InvalidDataException("Expected a recording and timeline.");
+        return (result.Evidence, result.Progress);
+    }
+
+    private async Task<(PlaytestIdentity? Identity, PlaytestEvidence? Evidence, PlaytestProgress? Progress)>
+        VerifyPlaytestFilesAsync(IReadOnlyList<ArtifactReference> files, string? expectedBuild,
+            bool readIdentity, JsonElement? progress, CancellationToken token)
+    {
+        if (files.Count is < 4 or > 8)
             throw new InvalidDataException("Expected four Playtest documents and up to four review artifacts.");
         var required = new[] { "run", "primary", "completion", "result" }
             .ToDictionary(name => "playtest-" + name, name => name + ".json", StringComparer.Ordinal);
         var assets = new Dictionary<string, ArtifactReference>(StringComparer.Ordinal);
         var ids = new HashSet<Guid>();
-        foreach (var file in envelope.Artifacts)
+        foreach (var file in files)
         {
             if (file == null || string.IsNullOrEmpty(file.Kind) || file.RunId != RunId)
                 throw new InvalidDataException("Invalid Playtest reference.");
@@ -101,11 +124,11 @@ public sealed partial class LocalReport
         }
         if (required.Count != 0 || assets.ContainsKey(PlaytestEvidence.VideoKind) != assets.ContainsKey(PlaytestEvidence.TimelineKind))
             throw new InvalidDataException("Incomplete Playtest manifest or missing video/timeline pair.");
-        await VerifyArtifactsAsync(envelope, token);
+        await VerifyArtifactsAsync(files, token);
 
         // Only the identity is needed. Interpretation of goals, events and verdicts stays in Playtest.
         StoredIdentity? stored = null;
-        foreach (var file in envelope.Artifacts.Where(a => !assets.ContainsKey(a.Kind)))
+        foreach (var file in files.Where(a => !assets.ContainsKey(a.Kind)))
         {
             using var input = OpenArtifact(file.Path);
             string? documentRun;
@@ -118,10 +141,13 @@ public sealed partial class LocalReport
             else documentRun = (await JsonSerializer.DeserializeAsync<RunReference>(input, Json, token))?.RunId;
             if (documentRun != RunId) throw new InvalidDataException("Playtest document belongs to another Run.");
         }
-        if (stored == null && assets.Count == 0 && !progress.HasValue) return new(envelope, null, null, null);
+        if (stored == null && assets.Count == 0 && !progress.HasValue) return (null, null, null);
+        var index = assets.GetValueOrDefault(PlaytestEvidence.TimelineKind);
+        var timeline = index == null ? null : await Read<PlaytestTimeline>(index);
+        var buildHash = expectedBuild?.ToLowerInvariant() ?? timeline?.Identity.BuildSha256;
         if (stored == null || !PublicId(stored.ScenarioId) || !PublicId(stored.DefinitionVersion) || !PublicId(stored.BuildId) ||
             !Digest(stored.ScenarioSha256) || !Digest(stored.EnvironmentSha256) ||
-            envelope.Environment.BuildSha256?.ToLowerInvariant() is not {} buildHash || !Digest(buildHash))
+            buildHash == null || !Digest(buildHash))
             throw new InvalidDataException("Invalid Playtest Scenario or build identity.");
         if (stored.BuildId.StartsWith("sha256-", StringComparison.Ordinal) && Digest(stored.BuildId[7..]) &&
             stored.BuildId[7..] != buildHash)
@@ -130,7 +156,7 @@ public sealed partial class LocalReport
             stored.BuildId, stored.EnvironmentSha256, buildHash);
 
         var points = progress is {} value ? ParseProgress(value, identity) : null;
-        if (assets.Count == 0) return new(envelope, identity, null, points);
+        if (assets.Count == 0) return (identity, null, points);
 
         async Task<T> Read<T>(ArtifactReference file)
         {
@@ -138,12 +164,10 @@ public sealed partial class LocalReport
             return JsonSerializer.Deserialize<T>(bytes, EvidenceJson) ?? throw new InvalidDataException("Missing Playtest document.");
         }
 
-        PlaytestTimeline? timeline = null;
         PlaytestAsset? timelineRef = null;
-        if (assets.TryGetValue(PlaytestEvidence.TimelineKind, out var index))
+        if (index != null && timeline != null)
         {
             timelineRef = PlaytestAsset.From(index);
-            timeline = await Read<PlaytestTimeline>(index);
             if (timeline.SchemaVersion != 1 || timeline.ArtifactId != index.ArtifactId || timeline.Identity != identity ||
                 timeline.Video != PlaytestAsset.From(assets[PlaytestEvidence.VideoKind]) ||
                 timeline.Width <= 0 || timeline.Height <= 0 || timeline.TimeBaseNumerator <= 0 ||
@@ -184,7 +208,7 @@ public sealed partial class LocalReport
         var states = await Track<PlaytestState>(PlaytestEvidence.StatesKind,
             s => (s.Id, s.RunUs, s.Values.Count is > 0 and <= 128 &&
                 s.Values.All(p => PublicId(p.Key) && PublicValue(p.Value))));
-        return new(envelope, identity, new(identity, assets.Values.ToArray(), timeline, actions, states), points);
+        return (identity, new(identity, assets.Values.ToArray(), timeline, actions, states), points);
     }
 
     private static bool PublicValue(JsonElement value) => value.ValueKind switch

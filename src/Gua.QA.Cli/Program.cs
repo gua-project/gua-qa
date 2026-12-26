@@ -4,6 +4,7 @@ using System.Text.Json;
 using Gua.Cloud.Client;
 using Gua.Execution;
 using Gua.Execution.Cloud;
+using Gua.QA.Cli.Analysis;
 using Gua.QA.Runner;
 using Gua.Reporting.Cloud;
 
@@ -19,6 +20,9 @@ internal static class Program
         gua-qa validate --config <gua-qa.json>
         gua-qa run --ui-project <project-directory-or-csproj>
         gua-qa run --config <gua-qa.json> --profile <id>
+        gua-qa run --config <gua-qa.json> --profile <id> --analyze [--allow-external-ai]
+        gua-qa analyze --run <id> [--compare <id>] [--config <file>] [--allow-external-ai]
+        gua-qa analyze --help
         gua-qa listen --config <gua-qa.json>
         gua-qa device register|update --config <gua-qa.json> --name <name> --device <runtime-device.json>
         gua-qa artifacts send --config <file> --run <id> --kind report|video|image|log --reviewed-sha256 <digest>
@@ -36,6 +40,18 @@ internal static class Program
     {
         using var stop = new CancellationTokenSource();
         Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
+        // Remove the dedicated BYOK key before any game, build tool, adapter or decoder is started.
+        var analysisKey = Environment.GetEnvironmentVariable(OpenAiAnalysis.KeyVariable);
+        Environment.SetEnvironmentVariable(OpenAiAnalysis.KeyVariable, null);
+        if (string.IsNullOrWhiteSpace(analysisKey)) analysisKey = null;
+        if (args is ["analyze", ..]) return await AnalyzeCommand.ExecuteAsync(args[1..], analysisKey, stop.Token);
+        AnalyzeCommand? afterRun = null;
+        if (args is ["run", ..] && Array.IndexOf(args, "--analyze") is > 0 and var index)
+        {
+            try { afterRun = AnalyzeCommand.Parse(args[(index + 1)..], true); }
+            catch (InvalidDataException) { Console.Error.WriteLine(AnalyzeCommand.Usage); return 2; }
+            args = args[..index];
+        }
         if (args is ["schema"])
         {
             using var schema = typeof(Program).Assembly.GetManifestResourceStream("gua-qa-v1.schema.json")!;
@@ -186,7 +202,10 @@ internal static class Program
             }
             var selected = Bind(runProfile!);
             var assignment = new JobAssignment("local", "local", selected.Id);
-            var result = await selected.Prepare(assignment)!(new(assignment, Guid.NewGuid().ToString("N")), stop.Token);
+            var runId = Guid.NewGuid().ToString("N");
+            var result = await selected.Prepare(assignment)!(new(assignment, runId), stop.Token);
+            // Only a local invocation may opt in. The device and game have already been released.
+            if (afterRun != null) await afterRun.AnalyzeAsync(config.StateDirectory, runId, analysisKey, stop.Token);
             return result.ExitCode == 0 ? 0 : 1;
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { return 4; }

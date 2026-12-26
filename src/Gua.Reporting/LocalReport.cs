@@ -59,16 +59,16 @@ public sealed partial class LocalReport
     // The adapter has exited before the runner consumes its manifest and finished files.
     public async Task SaveAsync(ReportEnvelope envelope, CancellationToken token = default)
     {
-        await VerifyArtifactsAsync(envelope, token);
+        if (envelope.RunId != RunId) throw new InvalidDataException("Envelope belongs to another run.");
+        await VerifyArtifactsAsync(envelope.Artifacts, token);
         await WriteAsync("envelope.json", envelope, false, token);
     }
 
-    private async Task VerifyArtifactsAsync(ReportEnvelope envelope, CancellationToken token)
+    private async Task VerifyArtifactsAsync(IReadOnlyList<ArtifactReference> artifacts, CancellationToken token)
     {
-        if (envelope.RunId != RunId) throw new InvalidDataException("Envelope belongs to another run.");
         RejectLink(DirectoryPath);
         var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var artifact in envelope.Artifacts)
+        foreach (var artifact in artifacts)
         {
             if (artifact is null || artifact.RunId != RunId || string.IsNullOrWhiteSpace(artifact.Kind) ||
                 string.IsNullOrEmpty(artifact.Path) || !paths.Add(artifact.Path)) throw new InvalidDataException("Invalid artifact reference.");

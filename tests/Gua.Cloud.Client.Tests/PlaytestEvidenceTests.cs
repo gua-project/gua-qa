@@ -21,6 +21,7 @@ public sealed partial class RunnerClientTests
         var result = File.ReadAllBytes(f.PathOf("result.json"));
         await f.SaveAsync();
         await f.Report.SaveTransferAsync(TransferStatus.LocalOnly);
+        await Assert.ThrowsAsync<InvalidDataException>(() => f.Report.ReadPreparedPlaytestAsync());
         var evidence = (await f.Report.ReadPlaytestEvidenceAsync())!;
         Assert.Equal(4, evidence.Artifacts.Count);
         Assert.Equal(40, evidence.AtFrame(1, 0).Frame.Pts);
@@ -90,6 +91,7 @@ public sealed partial class RunnerClientTests
                 index["frames"]![2]!.AsObject().Remove("runUs");
                 f.WriteJson("timeline", index, timeline.ArtifactId);
                 await Assert.ThrowsAsync<JsonException>(() => f.SaveAsync());
+                await Assert.ThrowsAsync<JsonException>(() => f.Report.ReadPreparedPlaytestAsync());
                 return;
             case "wrong-document": f.WriteJson("primary", new { runId = "other" }); break;
             case "wrong-run": timeline = timeline with { Identity = id with { RunId = "other" } }; break;
@@ -116,6 +118,7 @@ public sealed partial class RunnerClientTests
                 actions["entries"]![0]!["private"] = "secret";
                 f.WriteJson("actions", actions, f.Actions.ArtifactId);
                 await Assert.ThrowsAsync<JsonException>(() => f.SaveAsync());
+                await Assert.ThrowsAsync<JsonException>(() => f.Report.ReadPreparedPlaytestAsync());
                 return;
             case "raw-value":
                 var states = JsonNode.Parse(File.ReadAllBytes(f.PathOf("states.json")))!;
@@ -130,8 +133,22 @@ public sealed partial class RunnerClientTests
             f.WriteJson("timeline", timeline with { Frames = frames }, timeline.ArtifactId);
         }
         await Assert.ThrowsAsync<InvalidDataException>(() => f.SaveAsync());
+        // The handoff has no independent QA build digest until an envelope is created.
+        if (change != "build-digest")
+            await Assert.ThrowsAsync<InvalidDataException>(() => f.Report.ReadPreparedPlaytestAsync());
         Assert.False(File.Exists(f.PathOf("envelope.json")));
         Assert.True(File.Exists(f.PathOf("result.json")));
+    }
+
+    [Fact]
+    public async Task PreparedRecordingRejectsAMismatchedPinnedBuild()
+    {
+        var identity = new PlaytestIdentity("handed-off", "menu", "v2", new string('a', 64),
+            "sha256-" + new string('d', 64), new string('b', 64), new string('c', 64));
+        var f = new PlaytestFixture(locks.FullName, identityOverride: identity);
+        f.Manifest();
+        await Assert.ThrowsAsync<InvalidDataException>(() => f.Report.ReadPreparedPlaytestAsync());
+        Assert.False(File.Exists(f.PathOf("envelope.json")));
     }
 
     [Theory]
@@ -431,6 +448,7 @@ public sealed partial class RunnerClientTests
         Assert.Equal(transfer, File.ReadAllBytes(f.PathOf("transfer.json")));
         if (fixture != null)
         {
+            await VerifyAnalysisVfrAsync(movie);
             void Export(string name, byte[] data)
             {
                 using var file = File.Open(Path.Combine(fixture, name), FileMode.CreateNew, FileAccess.Write);

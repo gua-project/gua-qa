@@ -10,6 +10,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser()
 parser.add_argument("--export", type=Path, help="New directory for synthetic request bodies and shared files")
+parser.add_argument("--handoff", type=Path, help="Also decode a local Playtest QA export with a mock AI provider")
 args = parser.parse_args()
 
 
@@ -25,9 +26,16 @@ def verify(folder):
         "-fps_mode", "vfr", "-pix_fmt", "yuv420p", "-bf", "0",
         "-c:v", "libx264", "-video_track_timescale", "1000", "-movflags", "+faststart", source
     ], input=data, check=True)
+    env = {**os.environ, "GUA_QA_VFR_FIXTURE": str(folder)}
+    if args.handoff:
+        env["GUA_QA_PLAYTEST_HANDOFF"] = str(args.handoff.resolve(strict=True))
+    else:
+        env.pop("GUA_QA_PLAYTEST_HANDOFF", None)
     subprocess.run(["dotnet", "test", "tests/Gua.Cloud.Client.Tests", "-c", "Release", "--no-build",
                     "--filter", "FullyQualifiedName~PlaytestVfrRoundTrip"], cwd=ROOT, check=True,
-                   env={**os.environ, "GUA_QA_VFR_FIXTURE": str(folder)})
+                   env=env)
+    if args.handoff:
+        print("Verified Playtest handoff, decoded samples and scene coverage with a mock provider.")
     received = folder / "received.mp4"
     assert received.read_bytes() == source.read_bytes()
 
