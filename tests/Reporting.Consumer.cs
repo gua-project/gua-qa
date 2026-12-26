@@ -34,10 +34,14 @@ try
     var snapshot = await report.ReadPlaytestSnapshotAsync(JsonSerializer.SerializeToElement(progress, JsonSerializerOptions.Web));
     if (snapshot.Progress?.Checkpoints.Single().Name != "開始") throw new InvalidDataException("Lost checkpoint.");
     var run = snapshot.Identity!;
+    var result = new { runId = id, status = "Passed", reason = "GoalSatisfied", origin = "Condition", postProcessingComplete = true };
     summary = JsonSerializer.SerializeToElement(new { schemaVersion = 1, run.RunId, run.ScenarioId, run.DefinitionVersion,
-        run.ScenarioSha256, run.BuildId, run.EnvironmentSha256, commitSha = (string?)null, playtestProgress = progress },
+        run.ScenarioSha256, run.BuildId, run.EnvironmentSha256, commitSha = (string?)null, playtestProgress = progress,
+        trigger = "manual", device = new { id = "sample", os = "Linux" }, connection = "ready", report = (object?)null,
+        result, cli = new { runId = id, result.status, result.reason, result.postProcessingComplete, exitCode = 0 } },
         JsonSerializerOptions.Web);
     await new RunOutbox(state.FullName).PreparePlaytestSummaryAsync(summary, "fixture", "policy-1");
+    await new RunOutbox(state.FullName).PreparePlaytestDeliveryAsync(summary, "fixture", "policy-1", [], retry: true);
 #endif
     if (new RunOutbox(state.FullName).PendingSummaryIds("fixture").Single() != id)
         throw new InvalidDataException("Lost queued summary.");

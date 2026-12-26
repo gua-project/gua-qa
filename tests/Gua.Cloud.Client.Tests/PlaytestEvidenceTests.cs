@@ -196,7 +196,7 @@ public sealed partial class RunnerClientTests
             if (request.RequestUri.Segments.Last() == "runs") return Json(new { runId });
             if (request.RequestUri.Segments.Last() == "artifacts") return Json(new { state = "ready", id = Guid.NewGuid() });
             Assert.EndsWith("/recording", request.RequestUri.AbsolutePath);
-            return new(HttpStatusCode.Created);
+            return Json(new { runId }, HttpStatusCode.Created);
         });
         queue.PrepareSummary(f.Summary, client.RegistrationKey, "summary");
         await queue.SendSummaryAsync(runId, client, PermitSummary);
@@ -301,7 +301,7 @@ public sealed partial class RunnerClientTests
             Assert.Equal(index, body.GetProperty("timeline").GetProperty("id").GetGuid());
             Assert.Equal(video, body.GetProperty("video").GetProperty("id").GetGuid());
             associations++;
-            return new(HttpStatusCode.Created);
+            return Json(new { runId }, HttpStatusCode.Created);
         });
         RunOutbox Open() => new(locks.FullName, locks.FullName);
         await Open().PreparePlaytestSummaryAsync(f.Summary, client.RegistrationKey, "summary");
@@ -372,7 +372,7 @@ public sealed partial class RunnerClientTests
                 Assert.EndsWith($"/runs/{runId}/recording", request.RequestUri.AbsolutePath);
                 associations.Add(await request.Content!.ReadAsByteArrayAsync());
                 if (associations.Count == 1) throw new HttpRequestException("Lost confirmation.");
-                return new(HttpStatusCode.OK);
+                return Json(new { runId });
             }
             Assert.Equal(HttpMethod.Put, request.Method);
             var upload = Guid.Parse(segment);

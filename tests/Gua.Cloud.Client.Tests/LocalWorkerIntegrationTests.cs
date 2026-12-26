@@ -16,9 +16,10 @@ public sealed class LocalWorkerIntegrationTests
 {
     internal sealed class WorkerFactAttribute : FactAttribute
     {
-        public WorkerFactAttribute()
+        public WorkerFactAttribute(string? required = null)
         {
-            if (Environment.GetEnvironmentVariable("GUA_QA_WORKER_FIXTURE") == null)
+            if (Environment.GetEnvironmentVariable("GUA_QA_WORKER_FIXTURE") == null ||
+                required != null && Environment.GetEnvironmentVariable(required) == null)
                 Skip = "Requires a disposable local Gua Cloud Worker fixture.";
         }
     }

@@ -105,6 +105,14 @@ public sealed partial class RunOutbox
         ArgumentNullException.ThrowIfNull(approvals);
         var summary = PreparedRun(runId, registration, summary: true, requireDelivery: false);
         var report = Report(runId);
+        var entry = await ReviewAsync(report, summary, registration, policyKey, approvals, token);
+        Directory.CreateDirectory(EvidenceQueue);
+        Save(EvidenceQueue, runId, entry, replace: false);
+    }
+
+    private static async Task<EvidenceEntry> ReviewAsync(LocalReport report, JsonElement summary, string registration,
+        string policyKey, IReadOnlyList<PlaytestApproval> approvals, CancellationToken token)
+    {
         var hash = await EnvelopeHashAsync(report, token);
         var evidence = await ValidateProjectionAsync(report, summary, token)
             ?? throw new InvalidDataException("Run has no review evidence.");
@@ -114,9 +122,98 @@ public sealed partial class RunOutbox
         CheckRecording(summary, evidence, required: true);
         var video = files.Single(f => f.Kind == PlaytestEvidence.VideoKind);
         _ = TimelineBytes(summary, evidence, request, new(Guid.Empty, video.Sha256, video.Bytes));
-        ArtifactContent.Validate(runId, "video", await report.ReadVerifiedAsync(video, ArtifactContent.MaxBytes("video"), token));
+        ArtifactContent.Validate(report.RunId, "video", await report.ReadVerifiedAsync(video, ArtifactContent.MaxBytes("video"), token));
+        return Snapshot(request, hash, [], false);
+    }
+
+    // Keep the combined delivery API closed to raw Playtest documents and adapter metadata.
+    // Progress and the recording declaration have their own strict parsers below.
+    private static void CheckReviewedSummary(JsonElement summary, ReportEnvelope envelope, string policyKey)
+    {
+        static bool Scalars(JsonElement value, params string[] names)
+        {
+            if (value.ValueKind != JsonValueKind.Object) return false;
+            var remaining = new HashSet<string>(names, StringComparer.Ordinal);
+            foreach (var field in value.EnumerateObject())
+                if (!remaining.Remove(field.Name) || field.Value.ValueKind is JsonValueKind.Array or JsonValueKind.Object)
+                    return false;
+            return remaining.Count == 0;
+        }
+        foreach (var field in summary.EnumerateObject())
+        {
+            bool allowed = field.Name switch
+            {
+                "schemaVersion" or "playtestProgress" or "recording" => true,
+                "runId" or "buildId" or "scenarioId" or "definitionVersion" or "scenarioSha256" or
+                    "environmentSha256" => field.Value.ValueKind == JsonValueKind.String,
+                "commitSha" => field.Value.ValueKind is JsonValueKind.String or JsonValueKind.Null,
+                "trigger" => field.Value.GetString() is "manual" or "automatic",
+                "connection" => field.Value.GetString() is "ready" or "connection_failed" or "authentication_failed"
+                    or "build_mismatch" or "timed_out",
+                "report" => field.Value.ValueKind == JsonValueKind.Null,
+                "device" => Scalars(field.Value, "id", "os"),
+                "result" => Scalars(field.Value, "runId", "status", "reason", "origin", "postProcessingComplete"),
+                "cli" => Scalars(field.Value, "runId", "status", "reason", "postProcessingComplete", "exitCode"),
+                _ => false
+            };
+            if (!allowed) throw new InvalidDataException("Unexpected field in the reviewed Playtest summary.");
+        }
+        var result = summary.GetProperty("result");
+        var cli = summary.GetProperty("cli");
+        if (result.GetProperty("runId").GetString() != envelope.RunId ||
+            result.GetProperty("status").GetString()?.ToLowerInvariant() != envelope.Status ||
+            cli.GetProperty("exitCode").GetInt32() != envelope.ExitCode ||
+            !string.Equals(summary.GetProperty("commitSha").GetString(), envelope.CommitSha, StringComparison.OrdinalIgnoreCase) ||
+            new[] { "runId", "status", "reason", "postProcessingComplete" }.Any(key =>
+                !JsonElement.DeepEquals(cli.GetProperty(key), result.GetProperty(key))))
+            throw new InvalidDataException("Playtest result and summary disagree.");
+        if (ReviewedAnalysis.ContainsLikelySecret(policyKey) || ReviewedAnalysis.ContainsLikelySecret(JsonSerializer.Serialize(summary)))
+            throw new InvalidDataException("Check the Playtest review for sensitive fields.");
+    }
+
+    // A single reviewed operation can span two durable queues. Validate the entire selection before
+    // publishing either part. On restart only the gap between the two create-only writes can be filled.
+    public async Task PreparePlaytestDeliveryAsync(JsonElement summary, string registration, string policyKey,
+        IReadOnlyList<PlaytestApproval> approvals, bool retry, CancellationToken token = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(registration);
+        ArgumentException.ThrowIfNullOrWhiteSpace(policyKey);
+        ArgumentNullException.ThrowIfNull(approvals);
+        var id = summary.GetProperty("runId").GetString() ?? throw new InvalidDataException("Missing Run ID.");
+        CheckId(id);
+        var report = Report(id);
+        if (summary.GetProperty("schemaVersion").GetInt32() != 1)
+            throw new InvalidDataException("Expected a Playtest v1 summary.");
+        CheckReviewedSummary(summary, await report.ReadEnvelopeAsync(token), policyKey);
+        EvidenceEntry? selected = null;
+        if (approvals.Count > 0) selected = await ReviewAsync(report, summary, registration, policyKey, approvals, token);
+        else
+        {
+            await ValidateProjectionAsync(report, summary, token);
+            CheckRecording(summary, null, required: false);
+        }
+        token.ThrowIfCancellationRequested();
+        if (retry)
+        {
+            using var input = File.Open(Path.Combine(SummaryQueue, id + ".json"), FileMode.Open, FileAccess.Read,
+                FileShare.Read | FileShare.Delete);
+            var entry = JsonSerializer.Deserialize<Entry>(input, Strict);
+            if (entry is not { Frozen: true } || entry.Registration != registration || entry.PolicyKey != policyKey ||
+                entry.SummaryHash != SummaryHash(summary, registration, policyKey) ||
+                !JsonElement.DeepEquals(entry.Body, summary))
+                throw new InvalidDataException("Approved Playtest summary changed.");
+        }
+        else PrepareSummary(summary, registration, policyKey);
+        if (selected == null) return;
         Directory.CreateDirectory(EvidenceQueue);
-        Save(EvidenceQueue, runId, Snapshot(request, hash, [], false), replace: false);
+        if (retry && File.Exists(Path.Combine(EvidenceQueue, id + ".json")))
+        {
+            var entry = LoadEvidence(id);
+            if (Snapshot(entry.Request, entry.EnvelopeHash, [], false).Hash != selected.Hash)
+                throw new InvalidDataException("Approved Playtest recording changed.");
+            return;
+        }
+        Save(EvidenceQueue, id, selected, replace: false);
     }
 
     private EvidenceEntry LoadEvidence(string id)

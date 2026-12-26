@@ -190,6 +190,26 @@ await File.WriteAllBytesAsync(Path.Combine(outputDirectory, "shareable-log.json"
 
 ## Share selected Playtest recordings and histories
 
+### Import a saved Run
+
+The development CLI imports an existing Playtest Run without starting the game. Use the directory named after the Run ID. For a recording, pass the approved export and its complete `PlaytestVideoPrepared` response. For a four-document Run, omit `--prepared` or supply a `PlaytestProgressPrepared` response to include selected checkpoints.
+
+~~~sh
+gua-qa playtest import --config ./gua-qa.json --profile choice --from ./qa-export/<runId> --os Windows --prepared ./qa-export/prepared.json
+gua-qa playtest preview --config ./gua-qa.json --run <runId> --connection ready --progress --recording --actions --states > ./review/approval.json
+~~~
+
+Import is local. Preview requires a Cloud profile and defaults to a summary. Choose `--progress` independently of video. With `declarePlaytestRecording` enabled, `--recording` includes the video and timeline. Select actions and Game State separately. Inspect the destination, summary and selected files. Only after approval and a secrets review, set both top-level flags `approvedForSharing` and `reviewedForSecrets` to true in the Runner-controlled file outside `stateDirectory/runs`.
+
+~~~sh
+gua-qa playtest send --config ./gua-qa.json --run <runId> --approval ./review/approval.json
+gua-qa playtest retry --config ./gua-qa.json --run <runId> --approval ./review/approval.json
+~~~
+
+Use `retry` after an interrupted transfer with the unchanged file. Remove the file to stop subsequent uploads. See the [walkthrough and local Cloud verification (Japanese)](playtest-cloud.md).
+
+### Run a QA adapter
+
 For `test.type: "playtest"` with the [four-document manifest](reporting.md), QA keeps the original Playtest `result.json`. Choose `output: "local"` for offline storage or `"cloud"` to submit only the v1 summary from `cloud-run.json`. Retry an interrupted submission with `gua-qa runs retry --config ./gua-qa.json --run <runId>`.
 
 Recording and sharing require separate consent. With approval to declare the video SHA-256 to a [recording-capable receiver](review-contract.md), set the profile’s `declarePlaytestRecording` to `true` before running. It defaults to `false`. The declaration cannot be added after registration. To send the recording, review each file and create a [Runner approval file](reporting.md#添付の共有許可). Use the same registration that submitted the summary. Run `send` once and use `retry` after interruption.

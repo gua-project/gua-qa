@@ -82,6 +82,46 @@ exit 7
     Save
     Check 2 $validate
     $profile.output = 'local'
+
+    # A failed offline Playtest still imports successfully. Preview cannot authorize its own delivery.
+    $id = [guid]::NewGuid().ToString('N')
+    $from = $dir.CreateSubdirectory($id).FullName
+    $cause = @{ reason = 'FailureCondition'; origin = 'Condition'; phase = 'Execution' }
+    $identity = @{ scenarioId = 'choice'; definitionVersion = 'v1'; scenarioSha256 = 'a' * 64
+        environmentSha256 = 'b' * 64; buildId = 'sha256-' + $profile.source.sha256.ToLowerInvariant() }
+    $documents = @{
+        run = @{ identity = $identity; startedAt = '2026-01-01T00:00:00Z'; objective = 'private' }
+        primary = @{ result = @{ status = 'Failed'; cause = $cause; exitCode = 1 } }
+        completion = @{ postProcessing = @() }
+        result = $cause + @{ kind = 'result'; schemaVersion = 1; status = 'Failed'
+            postProcessing = @{ complete = $true; reasons = @() }; finishedAt = '2026-01-01T00:00:01Z' }
+    }
+    foreach ($name in $documents.Keys) {
+        $doc = $documents[$name]
+        $doc.runId = $id
+        if ($name -ne 'result') {
+            $doc.kind = 'playtest' + $name.Substring(0,1).ToUpperInvariant() + $name.Substring(1) + 'Storage'
+            $doc.storageVersion = 1
+        }
+        $doc | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $from "$name.json") -Encoding utf8NoBOM
+    }
+    $profile.test = @{ type = 'playtest'; executable = $Tool }
+    Save
+    Check 0 @('playtest', 'import', '--config', $file, '--profile', 'desktop', '--from', $from, '--os', 'Other')
+    $profile.output = 'cloud'
+    $config.cloud = @{ origin = 'https://cloud.example'; project = 'fixture'; runnerId = 'runner' }
+    Save
+    $preview = & $Tool playtest preview --config $file --run $id --connection ready
+    $review = $preview | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0 -or $review.approvedForSharing -or $review.reviewedForSecrets -or
+        $review.summary.result.status -ne 'Failed' -or $review.summary.cli.exitCode -ne 1 -or
+        $review.artifacts.Count -ne 0 -or $preview -match 'private') { throw 'Unexpected Playtest review' }
+    $permission = Join-Path $dir.FullName 'preview.json'
+    $preview | Set-Content -LiteralPath $permission
+    Check 3 @('playtest', 'send', '--config', $file, '--run', $id, '--approval', $permission)
+    if (Test-Path -LiteralPath (Join-Path $config.stateDirectory 'summary-outbox')) { throw 'Unapproved summary queued' }
+    $profile.test = $uiTest
+    $profile.output = 'local'
     $profile.source.sha256 = '0' * 64
     Save
     Check 3 $run

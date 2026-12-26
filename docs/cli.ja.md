@@ -191,6 +191,12 @@ await File.WriteAllBytesAsync(Path.Combine(outputDirectory, "shareable-log.json"
 
 ## Playtest の録画と履歴を選んで共有する
 
+### 保存済み Run の取り込み
+
+開発版の [`gua-qa playtest`](playtest-cloud.md) は、Playtest の保存済み Run や録画の引き渡しを、ゲームの再起動なしで取り込みます。`import` ではローカルに保存し、`preview` で共有するサマリーを確認します。`--progress` で到達点、`--recording` で動画と索引を追加します。操作は `--actions`、Game State は `--states` でそれぞれ選択します。送信には Runner の承認ファイルが必要です。コマンド一覧は `gua-qa playtest --help` で確認できます。
+
+### QA のアダプターで実行する場合
+
 `test.type` が `playtest` で [4 文書のマニフェスト](reporting.md)を使うと、QA は Playtest の `result.json` を保持します。`output: "local"` なら保存だけ、`"cloud"` なら `cloud-run.json` の v1 サマリーだけを送ります。サマリーの通信失敗時は `gua-qa runs retry --config ./gua-qa.json --run <runId>` を使います。
 
 録画許可と共有許可は別です。[録画対応の Cloud](review-contract.md) に動画の SHA-256 を申告する許可があれば、実行前にプロファイルの `declarePlaytestRecording` を `true` にします。既定は `false` です。登録後に申告を追加することはできません。動画本体を転送するときは、送信済みサマリーと同じ Runner で、レビュー済みのファイルを列挙した[共有許可ファイル](reporting.md#添付の共有許可)を用意します。初回は `send`、中断後は `retry` を使います。

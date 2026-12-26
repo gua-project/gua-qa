@@ -23,7 +23,7 @@ gua-qa analyze --state-directory ./state --run run-a --events input,checkpoint,s
 | --- | --- |
 | UI・Visual | `envelope.json` の `image` で、サイズ・SHA-256 が一致するメタデータなしの PNG。1枚8 MiB、各 Run 512枚まで。部品は記録した切り抜き寸法と役割を照合します。UI の TRX だけでは画像説明を生成できません。 |
 | Playtest | [Reporting の4文書、動画、時刻索引](reporting.md)を照合します。録画のない Run や入力の Recording から映像を復元することはありません。 |
-| Playtest から QA への引き渡し | `envelope.json` を作成する前でも、[Playtest #99](https://github.com/gua-project/gua-playtest/issues/99) の QA 用出力一式を `runs/<id>/` に置けば `artifacts.json` と全参照を照合します。`localHandoffOnly` はローカル専用です。共有する場合は先に Reporting で Run を保存してから解析します。 |
+| Playtest から QA への引き渡し | 共有を予定する場合は [`gua-qa playtest import`](playtest-cloud.md) で先に保存します。進捗も取り込んだ場合は保存時の SHA-256 と照合します。ローカル解析だけなら [Playtest #99](https://github.com/gua-project/gua-playtest/issues/99) の QA 用出力一式を `runs/<id>/` に置いて `artifacts.json` と全参照を検証できます。この場合の `localHandoffOnly` はローカル専用です。 |
 | UI・Visual の動画 | `video` の MP4 が1本あれば `--media video` でローカル解析できます。Run 時計の索引がないため、イベント指定と Cloud への映像解析共有には使えません。 |
 | 画像と動画が共存 | 既定は画像です。`--media images` または `--media video` で明示できます。選ばなかった種類は警告に残します。 |
 
@@ -108,7 +108,7 @@ $result.scenes[0].target.references
 
 この手順は任意です。管理者は先に [Cloud #97](https://github.com/gua-project/gua-cloud/issues/97) の受信側を配備します。D1 の `0032_qa_analyses.sql` までを適用し、対応 Worker を配備します。`GET /api/v1/status` の `schemaVersion` が 32 であることを確認してから QA の送信を有効にします。現在の Team・Studio で `qaAnalysis` が利用でき、同じプロジェクトと Runner に両側の Run と対象素材が共有済みであることが必要です。解析は Cloud の AI 実行枠を使いません。
 
-1. [通常の Run、確認済み画像または Playtest の録画・索引](cli.ja.md)を従来の手順で送ります。Checkpoint 画像は `--checkpoint`・`--role` を使います。解析の送信が素材を自動で追加することはありません。
+1. [通常の Run と確認済み画像](cli.ja.md)、または [保存済み Playtest Run と承認した録画・索引](playtest-cloud.md)を先に送ります。Checkpoint 画像は `--checkpoint`・`--role` を使います。解析の送信が素材を自動で追加することはありません。
 2. ローカルの `completed` または `partial` の JSON を読み、説明文や推測に秘密・個人情報が含まれないことを確認します。次の例を `runs/` の外、アダプターが書き込めない場所に置きます。ID は実際のものに、`sha256` は CLI が表示した結果ファイルの64桁の小文字ハッシュに、`cloud` は設定の内容に置き換えます。比較の場合は同じ結果ファイル内の両側を確認してください。
 3. 送信先、承認、内容を変更した場合は送信を止めます。同意を撤回するには承認ファイルを削除するか許可を false にします。すでに送信した内容の削除は別手続きです。
 

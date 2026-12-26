@@ -23,6 +23,10 @@ public sealed record ReportEnvelope(string RunId, string TestType, ReportEnviron
     IReadOnlyList<ArtifactReference> Artifacts, string? JobId = null, string? AttemptId = null, UiCaseSummary? UiCases = null, IReadOnlyList<VisualCheckpoint>? VisualCheckpoints = null)
 {
     public int SchemaVersion => 1;
+
+    // Optional, separately selected Playtest projection. The original four documents stay unchanged.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PlaytestProgressSha256 { get; init; }
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter<TransferStatus>))]

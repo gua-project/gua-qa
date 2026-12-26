@@ -13,6 +13,19 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const browserReview = process.argv.slice(4).includes("--browser");
+function inputFile(flag) {
+  const at = process.argv.indexOf(flag, 4);
+  if (at < 0) return null;
+  assert(process.argv[at + 1] && !process.argv[at + 1].startsWith("--"), "Missing file for " + flag);
+  return resolve(process.argv[at + 1]);
+}
+const handoff = inputFile("--playtest");
+const progressFile = inputFile("--playtest-progress");
+const recordingLinks = [];
+const reviewBrowser = process.argv.slice(4).includes("--playtest-browser");
+if (reviewBrowser || progressFile) assert(handoff, "Supply --playtest with the approved recording");
+const verifyAnalysis = process.argv.slice(4).includes("--analysis");
+let checkedDenial = false;
 const cloud = resolve(process.argv[2]);
 const openssl = process.argv[3] ?? "openssl";
 const qa = fileURLToPath(new URL("../", import.meta.url));
@@ -24,7 +37,7 @@ const { createTestHarness } = createRequire(join(cloud, "package.json"))("wrangl
 const harness = createTestHarness({ workers: [{ config: { name: "qa-phase1", main: config.main,
   compatibility_date: config.compatibility_date, d1_databases: local.d1_databases, r2_buckets: local.r2_buckets } }] });
 const analyses = new Map();
-let testingAnalysis = false;
+let testing = "job";
 const qaV2 = process.argv.slice(4).find(a => ["--v2-ui", "--v2-visual"].includes(a))?.slice(5);
 const submissions = new Map();
 let server;
@@ -38,8 +51,10 @@ try {
   const db = (await worker.getEnv()).DB;
   server = createServer({ cert: readFileSync(cert), key: readFileSync(key) }, async (req, res) => {
     try {
-      if (browserReview && req.method === "GET" && (req.url === "/" || /^\/assets\/[a-zA-Z0-9_-]+\.(js|css)$/.test(req.url))) {
-        const file = req.url === "/" ? "index.html" : req.url.slice(1);
+      const path = req.url.split("?")[0];
+      if ((browserReview || reviewBrowser) && req.method === "GET" && (path === "/" || path.startsWith("/logs/") ||
+          path === "/language.js" || /^\/assets\/[a-zA-Z0-9_-]+\.(js|css)$/.test(path))) {
+        const file = path === "/" ? "index.html" : path.startsWith("/logs/") ? "console.html" : path.slice(1);
         const bytes = readFileSync(join(cloud, "dist", file));
         res.writeHead(200, { "Content-Type": file.endsWith(".js") ? "text/javascript" : file.endsWith(".css") ? "text/css" : "text/html; charset=utf-8" });
         res.end(bytes);
@@ -49,6 +64,16 @@ try {
       for await (const part of req) body.push(part);
       const reply = await worker.fetch(origin + req.url, { method: req.method, headers: req.headers,
         body: body.length ? Buffer.concat(body) : undefined });
+      if (testing === "playtest" && verifyAnalysis && req.url.endsWith("/analysis-capabilities") && reply.status === 403 && !checkedDenial) {
+        // The first analysis check uses the same free fixture as recording submission.
+        // Enable Team only in this disposable D1, then let the client retry its pending analysis.
+        await db.prepare("INSERT INTO organization_plans(org,plan,generation) VALUES(?, 'team', 'current')").bind(org.id).run();
+        checkedDenial = true;
+      }
+      if (testing === "playtest" && req.method === "PUT" && req.url.endsWith("/recording") && reply.ok) {
+        recordingLinks.push(Buffer.concat(body));
+        if (recordingLinks.length === 1) { res.writeHead(502); res.end(); return; }
+      }
       if (req.method === "PUT" && req.url.includes("/analyses/") && reply.ok) {
         const bytes = Buffer.concat(body);
         const previous = analyses.get(req.url) ?? [];
@@ -56,7 +81,7 @@ try {
         analyses.set(req.url, previous);
         if (previous.length === 1) { res.writeHead(502); res.end(); return; }
       }
-      if (qaV2 && !testingAnalysis && req.method === "POST" && req.url.endsWith("/runner/runs") && reply.ok) {
+      if (qaV2 && testing === "job" && req.method === "POST" && req.url.endsWith("/runner/runs") && reply.ok) {
         const bytes = Buffer.concat(body);
         const { runId } = JSON.parse(bytes);
         const previous = submissions.get(runId) ?? [];
@@ -287,18 +312,41 @@ try {
     }
   }
   console.log("Verified one completed attempt linked to one submitted run.");
-  if (process.argv.slice(4).includes("--analysis")) {
-    testingAnalysis = true;
-    await db.prepare("INSERT INTO organization_plans(org,plan,generation) VALUES(?, 'team', 'current')").bind(org.id).run();
+  if (handoff) {
+    testing = "playtest";
+    const test = spawn("dotnet", ["test", "tests/Gua.Cloud.Client.Tests", "-c", "Release", "--no-build",
+      "--filter", "FullyQualifiedName~PlaytestWorkerRoundTrip"],
+      { cwd: qa, env: { ...process.env, GUA_QA_WORKER_FIXTURE: fixture, GUA_QA_PLAYTEST_PREPARED: handoff,
+          GUA_QA_PLAYTEST_PROGRESS: progressFile ?? "",
+          GUA_QA_PLAYTEST_ANALYSIS: verifyAnalysis ? "1" : "0" },
+        windowsHide: true, stdio: "inherit" });
+    assert.equal((await once(test, "close"))[0], 0);
+    assert.equal(recordingLinks.length, 2);
+    assert.deepEqual(recordingLinks[0], recordingLinks[1]);
+    const { verifyPlaytest } = await import("./check-playtest-review.mjs");
+    await verifyPlaytest({ cloud, handoff, progressFile, worker, origin, org, project, session, member,
+      link: JSON.parse(recordingLinks[0]), browser: reviewBrowser });
+  }
+  if (verifyAnalysis) {
+    testing = "analysis";
+    if (handoff) assert(checkedDenial);
+    else await db.prepare("INSERT INTO organization_plans(org,plan,generation) VALUES(?, 'team', 'current')").bind(org.id).run();
     const test = spawn("dotnet", ["test", "tests/Gua.Cloud.Client.Tests", "-c", "Release", "--no-build",
       "--filter", "FullyQualifiedName~AnalysisWorkerRoundTrip"],
       { cwd: qa, env: { ...process.env, GUA_QA_WORKER_FIXTURE: fixture }, windowsHide: true, stdio: "inherit" });
     assert.equal((await once(test, "close"))[0], 0);
-    assert.equal(analyses.size, 2);
+    assert.equal(analyses.size, handoff ? 3 : 2);
     for (const attempts of analyses.values()) {
       assert.equal(attempts.length, 2);
       assert.deepEqual(attempts[0], attempts[1]);
       const body = JSON.parse(attempts[0]);
+      if (handoff && body.target.runId === JSON.parse(readFileSync(handoff, "utf8")).details.runId) {
+        const { video, timeline } = JSON.parse(recordingLinks[0]);
+        assert.equal(body.target.timelineSha256, timeline.sha256);
+        assert.equal(body.target.media[0].sha256, video.sha256);
+        assert.equal(body.target.audio, "absent");
+        assert.doesNotMatch(attempts[0].toString(), /click\.left|left\.visible|count-1/);
+      }
       assert.doesNotMatch(attempts[0].toString(), /private-|sk-local-|action-1|state-3|menu\.1|data:image|data:audio/);
       const url = origin + "/api/v1/projects/" + project.id + "/run-history/" + body.target.runId + "/analyses";
       assert.equal((await worker.fetch(url)).status, 401);

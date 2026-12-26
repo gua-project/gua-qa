@@ -23,6 +23,8 @@ internal static class Program
         gua-qa run --config <gua-qa.json> --profile <id> --analyze [--allow-external-ai]
         gua-qa analyze --run <id> [--compare <id>] [--config <file>] [--allow-external-ai]
         gua-qa analyze --help
+        gua-qa playtest import|preview|send|retry ...
+        gua-qa playtest --help
         gua-qa listen --config <gua-qa.json>
         gua-qa device register|update --config <gua-qa.json> --name <name> --device <runtime-device.json>
         gua-qa artifacts send --config <file> --run <id> --kind report|video|image|log --reviewed-sha256 <digest>
@@ -45,6 +47,7 @@ internal static class Program
         Environment.SetEnvironmentVariable(OpenAiAnalysis.KeyVariable, null);
         if (string.IsNullOrWhiteSpace(analysisKey)) analysisKey = null;
         if (args is ["analyze", ..]) return await AnalyzeCommand.ExecuteAsync(args[1..], analysisKey, stop.Token);
+        if (args is ["playtest", ..]) return await PlaytestCommand.ExecuteAsync(args[1..], stop.Token);
         AnalyzeCommand? afterRun = null;
         if (args is ["run", ..] && Array.IndexOf(args, "--analyze") is > 0 and var index)
         {
