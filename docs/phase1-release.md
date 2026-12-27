@@ -51,7 +51,7 @@ node scripts/test-local-worker.mjs ../gua-cloud 'C:/Program Files/Git/usr/bin/op
    ```
 
 3. ワークフローはタグのコミットを Windows・macOS・Ubuntu でビルドし、テストとパッケージからのインストールを検証します。すべて成功すると Ubuntu で作った対象10件を依存順に公開します。公開途中で停止した場合は、同じワークフローの失敗したジョブを再実行してください。すでに公開された版のマニフェストと内容が異なる場合は停止します。
-4. ワークフローの成功と公開版の取得を確認したら、Playtest の参照をこの版に固定できます。`verify-reporting` の結果、公開版、[利用例](reporting.md) を [Playtest #92](https://github.com/gua-project/gua-playtest/issues/92) に記録してください。
+4. 公開後の `verify-reporting` では NuGet.org から新規プロジェクトに復元して [利用例](../tests/Reporting.Consumer.cs) を実行します。[Playtest #92](https://github.com/gua-project/gua-playtest/issues/92) では 1.0.1 を採用しました。[復元・再送の検証結果](reporting.md#検証記録) を参照してください。
 
 ### iPhone 16 での追加確認（2026-12-04）
 

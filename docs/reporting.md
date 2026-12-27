@@ -1,12 +1,14 @@
 # Playtest から Reporting を使う
 
-[Playtest #92](https://github.com/gua-project/gua-playtest/issues/92) ／ [QA #57](https://github.com/gua-project/gua-qa/issues/57) ／ [マニフェスト仕様の実装](https://github.com/gua-project/gua-playtest/pull/98)
+[Playtest #92](https://github.com/gua-project/gua-playtest/issues/92) ／ [QA #57](https://github.com/gua-project/gua-qa/issues/57) ／ [Playtest の移行と検証結果](https://github.com/gua-project/gua-playtest/pull/129)
 
 ## バージョンと復元
 
-QA 1.0.0 は Reporting を単独配布していません。[1.0.1](https://github.com/gua-project/gua-qa/releases/tag/gua-qa-v1.0.1) から4文書の保存と Run キューが利用できます。録画と Checkpoint の追加 API はこのソースからビルドしてください。[公開順](../scripts/phase1-packages.txt) は Gua.Cloud.Client、Gua.Reporting、Gua.Reporting.Cloud の順です。各版はタグ gua-qa-vX.Y.Z に従います。
+QA [1.0.1](https://github.com/gua-project/gua-qa/releases/tag/gua-qa-v1.0.1) から [Gua.Reporting](https://www.nuget.org/packages/Gua.Reporting/1.0.1) で4文書の照合・保存、[Gua.Reporting.Cloud](https://www.nuget.org/packages/Gua.Reporting.Cloud/1.0.1) で Run の永続化・再送ができます。[Playtest の CLI](https://github.com/gua-project/gua-playtest/blob/29b2d8a3116c82f4bd85d38af100ccca01ace9a7/src/Gua.Playtest.Cli/Gua.Playtest.Cli.csproj) もこの版を使います。録画と Checkpoint の追加 API はこのソースからビルドしてください。
 
-.NET 10 SDK があれば、次の手順で試せます。ローカル保存だけなら Gua.Reporting を指定します。
+[公開順](../scripts/phase1-packages.txt) は Gua.Cloud.Client、Gua.Reporting、Gua.Reporting.Cloud です。タグ `gua-qa-vX.Y.Z` で3件の版をそろえます。Gua.Reporting は単独で使えます。Gua.Reporting.Cloud は前の2件に依存します。
+
+.NET 10 SDK があれば、次の手順で保存から再送の許可確認まで試せます。
 
 ~~~sh
 dotnet new console -n ReportingDemo -f net10.0
@@ -14,7 +16,7 @@ cd ReportingDemo
 dotnet add package Gua.Reporting.Cloud --version "[1.0.1]"
 ~~~
 
-[実行例](https://github.com/gua-project/gua-qa/blob/gua-qa-v1.0.1/tests/Reporting.Consumer.cs) を Program.cs として保存し、`dotnet run` で実行します。架空の4文書を作成し、保存とキュー再読込まで確認します。ネットワークに Run を送りません。
+[実行例](../tests/Reporting.Consumer.cs) を `Program.cs` として保存し、`dotnet run` を実行します。`Reporting consumer passed.` が表示されれば成功です。架空の4文書を保存し、キューを開き直して送信同意を撤回した場合を試します。認証情報の取得も Run の送信も行いません。QA のチェックアウトや CLI は不要です。
 
 ### 公開版と開発版の差分
 
@@ -24,7 +26,7 @@ dotnet add package Gua.Reporting.Cloud --version "[1.0.1]"
 | [main 562c29e](https://github.com/gua-project/gua-qa/commit/562c29e2c190dd585e1eccc605860f6b412a51cf)（[#61](https://github.com/gua-project/gua-qa/pull/61)・[#64](https://github.com/gua-project/gua-qa/pull/64)） | 文書内の Run ID、録画・時刻索引・履歴の検証と承認済み転送、PlaytestProgressV1 の共有検証 |
 | この開発版 | 型付き ReadPlaytestSnapshotAsync、音声の有無、録画なしのビルド・環境照合。1.1.0-local.62 は検証用の版番号 |
 
-[独立アプリ](../tests/Reporting.Consumer.cs) は両方の復元経路を試験します。開発版を試す場合は QA のルートで以下を実行します。3パッケージを同じ版で作り、参照側には Reporting.Cloud だけを指定します。
+公開版と開発版を比較するには、QA のルートで以下を実行します。[復元スクリプト](../scripts/Test-ReportingPackages.ps1) は毎回新しいプロジェクトと空のパッケージキャッシュを作り、HTTP キャッシュを使わずに依存3件の ID と版を照合します。開発版では `REPORTING_WITH_PROGRESS` も有効にします。
 
 ~~~powershell
 dotnet pack Gua.QA.slnx -c Release -p:Version=1.1.0-local.62 -o artifacts/feed
@@ -49,7 +51,7 @@ await queue.SendSummaryAsync(envelope.RunId, client, AuthorizeAsync, token);
 
 - SavePlaytestAsync は run、primary、completion、result の各 playtest-* 種別と対応する .json ファイルを照合します。参照の Run ID、相対パス、バイト数、SHA-256 を確認し、envelope.json を一度だけ作ります。元の result.json を保持し、転送状態だけを transfer.json に更新します。各文書の内容と判定の整合性は Playtest が検証します。
 - summary は同じ runId を持つ検証済み v1 の JsonElement です。policyKey は同意時のポリシーを識別する秘密を含まない値にします。認証情報を含めないでください。確定後の再登録は拒否されます。添付の承認と転送は ArtifactOutbox で別に行い、Run の送信からは起動しません。
-- AuthorizeAsync は保存済み本文、保存時の policyKey、CancellationToken を受け取り、Task<IAsyncDisposable?> を返します。毎回ポリシーファイルを読み直し、同意、登録先、ポリシーの一致、本文と対象 Run を検証します。許可時は読み取り用に開いたストリーム等を返します。キューは通信終了まで保持してから破棄します。拒否時は呼び出し側でストリームを閉じて null を返すと、通信前に UnauthorizedAccessException になります。
+- AuthorizeAsync は保存済み本文、保存時の policyKey、CancellationToken を受け取り、`Task<IAsyncDisposable?>` を返します。送信のたびにポリシーファイルを読み直し、同意、登録先、ポリシーの一致、本文と対象 Run を検証します。許可時は読み取り用に開いたストリーム等を返します。キューは通信終了まで保持してから破棄します。拒否時は呼び出し側でストリームを閉じて null を返すと、通信前に UnauthorizedAccessException になります。転送状態は `Failed` となり、未送信の本文と元の判定は残ります。
 - 再起動後は同じディレクトリを指定し、`queue.PendingSummaryIds(client.RegistrationKey)` の各 ID で SendSummaryAsync を呼びます。再試行の間隔は呼び出し側で管理します。応答喪失時は同じ ID と本文を再送するため、受信側も Run ID で重複を処理する必要があります。送信済み記録は削除しません。[再送と同意撤回のテスト](../tests/Gua.Cloud.Client.Tests/QaRunOutboxTests.cs) を参照してください。
 
 ## 動画・操作履歴・Game State を保存する
@@ -149,13 +151,28 @@ CLI では次の例のような JSON を Runner が管理するディレクト�
 
 ## 切り替え
 
-QA CLI は従来の run-outbox とロック、送信済み記録を引き継ぎます。旧版と新版を同時に起動しないでください。Playtest の旧キューは次の手順で扱います。
+QA CLI は従来の `run-outbox` とロック、送信済み記録を引き継ぎます。Playtest は [#129](https://github.com/gua-project/gua-playtest/pull/129) で旧 `.pending` から共通の `summary-outbox` への移行に対応しました。[移行手順と検証対応表](https://github.com/gua-project/gua-playtest/blob/29b2d8a3116c82f4bd85d38af100ccca01ace9a7/docs/qa-reporting.md) も参照してください。
 
-1. 旧 Playtest の新規実行と常駐送信を止め、登録ごとに同意と設定を確認します。
-2. 同意が有効な場合、旧版で `cloud-flush --config <設定ファイル>` を実行します。CloudOutboxFlushed と対象ディレクトリ内の .pending がゼロであることを確認します。無効化や同意撤回時は送信せず、残件を旧版で保管します。残件がある登録の移行は保留します。
-3. 切り替え後は新規 Run だけを summary-outbox に登録します。旧ファイルのコピーや過去 Run の再登録は行いません。
+1. 旧版の常駐送信を止め、元のユーザー、登録、設定、保存先を維持します。未送信分を処理する前に `organizationId` を追加すると送信先の設定が変わります。
+2. 同意が有効な場合は Windows で移行対応版の `gua-playtest cloud-flush --config <設定ファイル> --json` を実行します。旧キューの本文、再送時刻、試行回数を引き継ぎます。`enabled: false` の場合は取り込みも送信も行いません。Headless Job は元の Attempt とリースで再開してください。
+3. 送信済み記録を残し、旧ファイルの手動コピーや過去 Run の再登録は避けます。1.0.1 は受理済みの転送状態を復旧するときに再送も許可コールバックの呼び出しも行いません。[Playtest 側の照合](https://github.com/gua-project/gua-playtest/blob/29b2d8a3116c82f4bd85d38af100ccca01ace9a7/src/Gua.Playtest.Cli/QaSubmission.cs) では、この場合も本文とポリシーが元の依頼に一致することを確認します。
 
 ## 検証記録
+
+### 公開版 1.0.1 と Playtest の再送
+
+2026-12-27、Windows x64、.NET SDK 10.0.401 で確認しました。[公開時の verify-reporting](https://github.com/gua-project/gua-qa/actions/runs/49210009763/job/151409520761) に加え、以下は公開後の再検証結果です。
+
+| 対象 | 結果 |
+| --- | --- |
+| NuGet.org | Gua.Reporting 単独と Gua.Reporting.Cloud からの推移依存を別の新規アプリで復元。3パッケージとも 1.0.1、配布元のコミットは [d6b9f7f](https://github.com/gua-project/gua-qa/commit/d6b9f7f0288df26545bb27bb0a37295c6f94e0bd) |
+| 4文書 | 保存済みの Playtest サンプル2件をコピーし、同じ長さの改変、サイズ・SHA-256 の不一致、別 Run の参照、ルート外、欠落、重複、種別の入れ替えを各 Run で拒否。4種類の転送状態を保存しても `result.json` と確定後の `envelope.json` は不変 |
+| 公開版の RunOutbox | [Cloud 3e36ded](https://github.com/gua-project/gua-cloud/commit/3e36dedb356163be0b906a0626b8803d2e7a5f36) の一時 Worker と D1 に接続。各 Run で受理後に 201 応答を切断し、別プロセスで同じ ID と同一の 772 バイトを再送。200 で復旧し、登録は各1件。登録先変更、同意撤回、ポリシー変更、キュー改変、受理済み記録の復旧では通信なし |
+| 利用側 | [Playtest 29b2d8a](https://github.com/gua-project/gua-playtest/commit/29b2d8a3116c82f4bd85d38af100ccca01ace9a7) の `CloudOutboxTests`、`HeadlessRunnerTests`、`CheckpointReportTests` は計201件成功。旧キューの復元と重複取り込み、別の本文や許可への差し替え、旧形式の閲覧を含む |
+
+上の独立アプリはオフラインで同意撤回までを確認します。応答喪失と再送は別の結合試験で、テスト用クライアントにループバック専用の証明書を指定しました。本番 Cloud と実ユーザーの資格情報は使用していません。
+
+### 初回のパッケージ検証
 
 Windows、.NET SDK 10.0.401、候補版 1.1.0 のローカルフィードで、空のキャッシュから Reporting.Cloud の直接参照と推移依存2件を復元し、実行例と CLI インストール試験が成功しました。Playtest ba00990 のクリックと候補試行の保存データ各1件をコピーし、両方で4参照の保存、転送失敗後の result.json のハッシュ一致、primary.json の1バイト改変の拒否を確認しました。公開版 1.0.1 は [verify-reporting](https://github.com/gua-project/gua-qa/actions/runs/49210009763/job/151409520761) に成功しました。Windows で `./scripts/Test-ReportingPackages.ps1 -Version 1.0.1` を使い、NuGet.org から新規プロジェクトに復元し、4文書の保存とキューの再読込を再確認しました。
 
@@ -171,6 +188,5 @@ Windows、.NET SDK 10.0.401 で Release 166件成功、失敗0件、Unity・Godo
 
 ### 未確認の結合条件
 
-- [Playtest #92](https://github.com/gua-project/gua-playtest/issues/92) で次の公開版への参照切替、実際の旧キュー処理、旧 Run の閲覧・Replay 回帰を確認します。
 - 実運用環境での保持期限、モバイル端末での録画・時刻同期、本番 Cloud の閲覧権限は別途確認が必要です。
 - [QA #65 のローカル解析](local-analysis.md)は、保存済み Run では `ReadPlaytestSnapshotAsync`、QA の envelope 作成前の録画引き渡しでは `ReadPreparedPlaytestAsync` を使います。後者はローカル閲覧専用です。通常の Run と録画のキューには解析結果を追加しません。外部 AI の実費実行と [Cloud #97](https://github.com/gua-project/gua-cloud/issues/97) の本番配備後の確認は別途必要です。
