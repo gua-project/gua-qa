@@ -49,7 +49,7 @@ queue.PrepareSummary(summary, client.RegistrationKey, policyKey);
 await queue.SendSummaryAsync(envelope.RunId, client, AuthorizeAsync, token);
 ~~~
 
-- SavePlaytestAsync は run、primary、completion、result の各 playtest-* 種別と対応する .json ファイルを照合します。参照の Run ID、相対パス、バイト数、SHA-256 を確認し、envelope.json を一度だけ作ります。元の result.json を保持し、転送状態だけを transfer.json に更新します。各文書の内容と判定の整合性は Playtest が検証します。
+- SavePlaytestAsync は run、primary、completion、result の各 playtest-* 種別と対応する .json ファイルを照合します。参照の Run ID、相対パス、バイト数、SHA-256 を確認し、envelope.json を一度だけ作ります。元の result.json を保持し、転送状態だけを transfer.json に更新します。プロファイル実行時も Playtest の result.json に記録された判定とアダプターの終了コードを別々に保存します。たとえば判定が `Passed` で後処理が未完了のときは `passed` と終了コード 11 を維持します。各文書の内容と判定の整合性は Playtest が検証します。
 - summary は同じ runId を持つ検証済み v1 の JsonElement です。policyKey は同意時のポリシーを識別する秘密を含まない値にします。認証情報を含めないでください。確定後の再登録は拒否されます。添付の承認と転送は ArtifactOutbox で別に行い、Run の送信からは起動しません。
 - AuthorizeAsync は保存済み本文、保存時の policyKey、CancellationToken を受け取り、`Task<IAsyncDisposable?>` を返します。送信のたびにポリシーファイルを読み直し、同意、登録先、ポリシーの一致、本文と対象 Run を検証します。許可時は読み取り用に開いたストリーム等を返します。キューは通信終了まで保持してから破棄します。拒否時は呼び出し側でストリームを閉じて null を返すと、通信前に UnauthorizedAccessException になります。転送状態は `Failed` となり、未送信の本文と元の判定は残ります。
 - 再起動後は同じディレクトリを指定し、`queue.PendingSummaryIds(client.RegistrationKey)` の各 ID で SendSummaryAsync を呼びます。再試行の間隔は呼び出し側で管理します。応答喪失時は同じ ID と本文を再送するため、受信側も Run ID で重複を処理する必要があります。送信済み記録は削除しません。[再送と同意撤回のテスト](../tests/Gua.Cloud.Client.Tests/QaRunOutboxTests.cs) を参照してください。
