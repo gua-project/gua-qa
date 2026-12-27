@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
@@ -50,6 +51,22 @@ public sealed partial class LocalReport
         CancellationToken token = default) =>
         await VerifyPlaytestAsync(await ReadEnvelopeAsync(token), token, readIdentity: true, progress: progress);
 
+    // Compare the saved bytes to the import receipt first. A caller may serialize
+    // the same projection with a different object key order or escaping.
+    private async Task MatchPinnedProgressAsync(JsonElement progress, string expected, CancellationToken token)
+    {
+        using var input = OpenArtifact("playtest-progress.json");
+        if (!Digest(expected) || input.Length is <= 0 or > 256 * 1024)
+            throw new InvalidDataException("Invalid pinned Playtest progress.");
+        var bytes = new byte[(int)input.Length];
+        await input.ReadExactlyAsync(bytes, token);
+        if (Convert.ToHexStringLower(SHA256.HashData(bytes)) != expected)
+            throw new InvalidDataException("Saved Playtest progress changed.");
+        using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions { AllowDuplicateProperties = false });
+        if (!JsonElement.DeepEquals(document.RootElement, progress))
+            throw new InvalidDataException("Playtest progress differs from the reviewed projection.");
+    }
+
     private static PlaytestProgress ParseProgress(JsonElement progress, PlaytestIdentity identity)
     {
         static void Require(bool valid)
@@ -57,7 +74,7 @@ public sealed partial class LocalReport
             if (!valid) throw new InvalidDataException("Invalid PlaytestProgressV1 snapshot.");
         }
         static bool Text(string? value, int max, bool multiline = false) => value == null ||
-            value.Length <= max && !string.IsNullOrWhiteSpace(value) &&
+            value.Length <= max && value.Any(c => !char.IsWhiteSpace(c) && c != '\uFEFF') &&
             !Regex.IsMatch(multiline ? value.Replace("\n", "") : value, @"[\p{Cc}\u2028\u2029\u202a-\u202e\u2066-\u2069]");
         static bool Time(long? time) => time is >= 0 and <= 86_400_000_000;
         static void CheckFields(JsonElement element)

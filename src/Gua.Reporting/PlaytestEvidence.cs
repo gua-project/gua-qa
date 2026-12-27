@@ -109,6 +109,8 @@ public sealed partial class LocalReport
     {
         if (envelope.TestType != "playtest" || envelope.RunId != RunId)
             throw new InvalidDataException("Expected a Playtest envelope for this Run.");
+        if (progress is {} selected && envelope.PlaytestProgressSha256 is {} expected)
+            await MatchPinnedProgressAsync(selected, expected, token);
         var result = await VerifyPlaytestFilesAsync(envelope.Artifacts, envelope.Environment.BuildSha256 ?? "",
             readIdentity, progress, token);
         return new(envelope, result.Identity, result.Evidence, result.Progress);

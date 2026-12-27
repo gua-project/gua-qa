@@ -72,13 +72,13 @@ public sealed partial class RunOutbox
         if (summary.GetProperty("schemaVersion").GetInt32() != 1)
             throw new InvalidDataException("Expected a Playtest v1 summary.");
         var report = Report(runId);
-        var evidence = await ValidateProjectionAsync(report, summary, token);
+        var evidence = await ValidateProjectionAsync(report, summary, token, policyKey);
         CheckRecording(summary, evidence, required: false);
         PrepareSummary(summary, registration, policyKey);
     }
 
     private static async Task<PlaytestEvidence?> ValidateProjectionAsync(LocalReport report, JsonElement summary,
-        CancellationToken token)
+        CancellationToken token, string? summaryPolicy = null)
     {
         var fields = new HashSet<string>(StringComparer.Ordinal);
         foreach (var field in summary.EnumerateObject())
@@ -87,6 +87,8 @@ public sealed partial class RunOutbox
         var snapshot = await report.ReadPlaytestSnapshotAsync(hasProgress ? progress : null, token);
         if (snapshot.Identity != null) MatchSummary(summary, snapshot.Identity);
         snapshot.Progress?.RequireSharingApproval();
+        if (summaryPolicy != null)
+            CheckReviewedSummary(summary, snapshot.Envelope, summaryPolicy, allowReportReceipt: true);
         if (summary.TryGetProperty("recording", out _) || hasProgress)
         {
             if (!summary.TryGetProperty("commitSha", out var commit) ||
@@ -126,9 +128,10 @@ public sealed partial class RunOutbox
         return Snapshot(request, hash, [], false);
     }
 
-    // Keep the combined delivery API closed to raw Playtest documents and adapter metadata.
+    // Keep both checkpoint summaries and combined deliveries closed to private Playtest fields.
     // Progress and the recording declaration have their own strict parsers below.
-    private static void CheckReviewedSummary(JsonElement summary, ReportEnvelope envelope, string policyKey)
+    private static void CheckReviewedSummary(JsonElement summary, ReportEnvelope envelope, string policyKey,
+        bool allowReportReceipt = false)
     {
         static bool Scalars(JsonElement value, params string[] names)
         {
@@ -150,7 +153,11 @@ public sealed partial class RunOutbox
                 "trigger" => field.Value.GetString() is "manual" or "automatic",
                 "connection" => field.Value.GetString() is "ready" or "connection_failed" or "authentication_failed"
                     or "build_mismatch" or "timed_out",
-                "report" => field.Value.ValueKind == JsonValueKind.Null,
+                "report" => field.Value.ValueKind == JsonValueKind.Null ||
+                    allowReportReceipt && Scalars(field.Value, "sha256", "bytes") &&
+                    field.Value.GetProperty("sha256").GetString() is { Length: 64 } hash &&
+                    hash.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f') &&
+                    field.Value.GetProperty("bytes").TryGetInt64(out var size) && size is > 0 and <= 9_007_199_254_740_991,
                 "device" => Scalars(field.Value, "id", "os"),
                 "result" => Scalars(field.Value, "runId", "status", "reason", "origin", "postProcessingComplete"),
                 "cli" => Scalars(field.Value, "runId", "status", "reason", "postProcessingComplete", "exitCode"),

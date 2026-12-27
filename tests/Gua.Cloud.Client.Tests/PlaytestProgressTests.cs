@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Gua.Reporting;
@@ -17,6 +16,8 @@ public sealed partial class RunnerClientTests
         var f = new PlaytestFixture(locks.FullName, identityOverride: new("treasure-01", "treasure", "v1",
             new string('a', 64), "build-47", new string('b', 64), new string('c', 64)));
         f.WriteJson("result", body["result"]!);
+        f.Envelope = f.Envelope with { Status = body["result"]!["status"]!.GetValue<string>().ToLowerInvariant(),
+            ExitCode = body["cli"]!["exitCode"]!.GetValue<int>() };
         if (recording)
         {
             // Cover the treasure Scenario's measured reaches and keep the unselected tracks linked.
@@ -32,13 +33,23 @@ public sealed partial class RunnerClientTests
     }
 
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
-    public async Task ApprovedTreasureProgressSurvivesRetryAndOnlySharedReachesEnterTimeline(bool recording, bool display)
+    [InlineData(false, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, true, false)]
+    [InlineData(true, true, true)]
+    public async Task ApprovedTreasureProgressSurvivesRetryAndOnlySharedReachesEnterTimeline(
+        bool recording, bool display, bool unmapped)
     {
         var (f, body) = Treasure(recording);
         var progress = body["playtestProgress"]!.AsObject();
+        if (unmapped)
+        {
+            // An occurrence with a known Run time can still have no corresponding video frame.
+            var last = progress["checkpoints"]![0]!;
+            last["lastRunUs"] = 225_000_000;
+            last["reaches"]![1]!["runUs"] = 225_000_000;
+            last["reaches"]![1]!.AsObject().Remove("syncKey");
+        }
         if (!display)
         {
             progress.Remove("scenario");
@@ -53,17 +64,24 @@ public sealed partial class RunnerClientTests
         var original = File.ReadAllBytes(f.PathOf("result.json"));
         var runId = f.Identity.RunId;
         int posts = 0, puts = 0;
+        byte[]? firstBody = null;
         var timelineId = Guid.NewGuid();
         using var client = Client(RunnerPermissions.SubmitRuns, async request =>
         {
             var path = request.RequestUri!.Segments.Last();
             if (path == "token") return Grant("runs:write");
             if (path == "complete") return new(HttpStatusCode.NoContent);
-            var data = await request.Content!.ReadFromJsonAsync<JsonElement>();
+            var bytes = await request.Content!.ReadAsByteArrayAsync();
+            var data = JsonSerializer.Deserialize<JsonElement>(bytes);
             if (path == "runs")
             {
                 Assert.True(JsonElement.DeepEquals(JsonSerializer.SerializeToElement(body), data));
-                if (++posts == 1) return new(HttpStatusCode.BadRequest);
+                if (++posts == 1)
+                {
+                    firstBody = bytes;
+                    return new(HttpStatusCode.BadRequest);
+                }
+                Assert.Equal(firstBody, bytes);
                 return Json(new { runId });
             }
             Assert.True(recording);
@@ -75,8 +93,12 @@ public sealed partial class RunnerClientTests
             {
                 var observations = data.GetProperty("observations").EnumerateArray().ToArray();
                 Assert.Equal(new[] { "chest-a", "chest-c", "chest-a" }, observations.Select(x => x.GetProperty("name").GetString()));
-                Assert.Equal(new[] { "a.1", "c.1", "a.2" }, observations.Select(x => x.GetProperty("syncKey").GetString()));
-                Assert.Equal(new long[] { 43000000, 201000000, 222000000 }, observations.Select(x => x.GetProperty("runUs").GetInt64()));
+                Assert.Equal("a.1", observations[0].GetProperty("syncKey").GetString());
+                Assert.Equal("c.1", observations[1].GetProperty("syncKey").GetString());
+                if (unmapped) Assert.False(observations[2].TryGetProperty("syncKey", out _));
+                else Assert.Equal("a.2", observations[2].GetProperty("syncKey").GetString());
+                Assert.Equal(new long[] { 43000000, 201000000, unmapped ? 225000000 : 222000000 },
+                    observations.Select(x => x.GetProperty("runUs").GetInt64()));
                 Assert.All(observations, x => Assert.Equal("checkpoint", x.GetProperty("kind").GetString()));
                 puts++;
                 return new(HttpStatusCode.NoContent);
@@ -86,7 +108,11 @@ public sealed partial class RunnerClientTests
         });
         RunOutbox Open() => new(locks.FullName, locks.FullName);
         await Open().PreparePlaytestSummaryAsync(JsonSerializer.SerializeToElement(body), client.RegistrationKey, "consent");
-        await Assert.ThrowsAsync<HttpRequestException>(() => Open().SendSummaryAsync(runId, client, PermitSummary));
+        var unsupported = await Assert.ThrowsAsync<HttpRequestException>(() => Open().SendSummaryAsync(runId, client, PermitSummary));
+        Assert.Equal(HttpStatusCode.BadRequest, unsupported.StatusCode);
+        Assert.Equal(runId, Assert.Single(Open().PendingSummaryIds(client.RegistrationKey)));
+        Assert.Contains("Failed", File.ReadAllText(f.PathOf("transfer.json")));
+        Assert.Equal(original, File.ReadAllBytes(f.PathOf("result.json")));
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => Open().SendSummaryAsync(runId, client,
             (_, _, _) => Task.FromResult<IAsyncDisposable?>(null)));
         Assert.Equal(1, posts);
@@ -96,8 +122,93 @@ public sealed partial class RunnerClientTests
             await Open().PrepareReviewedPlaytestAsync(runId, client.RegistrationKey, "files", f.Approvals[..2]);
             await Open().SendPlaytestEvidenceAsync(runId, client, (_, _) => Task.FromResult<IAsyncDisposable?>(new MemoryStream()));
         }
+        Assert.Equal(2, posts);
+        Assert.Empty(Open().PendingSummaryIds(client.RegistrationKey));
+        Assert.Contains("Submitted", File.ReadAllText(f.PathOf("transfer.json")));
         Assert.Equal(recording ? 1 : 0, puts);
         Assert.Equal(original, File.ReadAllBytes(f.PathOf("result.json")));
+    }
+
+    [Theory]
+    [InlineData("name")]
+    [InlineData("key")]
+    [InlineData("file")]
+    public async Task PinnedCheckpointProjectionCannotBeReplacedBeforeSharing(string change)
+    {
+        var (f, body) = Treasure(false);
+        var progress = body["playtestProgress"]!;
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(progress);
+        var path = f.PathOf("playtest-progress.json");
+        File.WriteAllBytes(path, bytes);
+        f.Envelope = f.Envelope with { PlaytestProgressSha256 = Convert.ToHexStringLower(
+            System.Security.Cryptography.SHA256.HashData(bytes)) };
+        await f.SaveAsync();
+        var reordered = new JsonObject(progress.AsObject().Reverse().Select(kv =>
+            KeyValuePair.Create(kv.Key, kv.Value?.DeepClone())));
+        var snapshot = await f.Report.ReadPlaytestSnapshotAsync(JsonSerializer.SerializeToElement(reordered));
+        Assert.Equal("宝箱回収テスト", snapshot.Progress!.Scenario!.Name);
+        switch (change)
+        {
+            case "file": File.AppendAllText(path, " "); break;
+            case "name": progress["scenario"]!["name"] = "差し替え"; break;
+            case "key": progress["checkpoints"]![0]!["reaches"]![0]!["syncKey"] = "other"; break;
+        }
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            f.Report.ValidatePlaytestProgressAsync(JsonSerializer.SerializeToElement(progress)));
+        var queue = new RunOutbox(locks.FullName, locks.FullName);
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            queue.PreparePlaytestSummaryAsync(JsonSerializer.SerializeToElement(body), "registration", "consent"));
+        Assert.Empty(queue.PendingSummaryIds("registration"));
+        // An explicit summary-only selection never adds the file back.
+        body.Remove("playtestProgress");
+        await queue.PreparePlaytestSummaryAsync(JsonSerializer.SerializeToElement(body), "registration", "summary");
+        Assert.Equal(f.Identity.RunId, Assert.Single(queue.PendingSummaryIds("registration")));
+    }
+
+    [Theory]
+    [InlineData("summary-only")]
+    [InlineData("objective")]
+    [InlineData("condition")]
+    [InlineData("state")]
+    [InlineData("result")]
+    [InlineData("cli")]
+    [InlineData("verdict")]
+    [InlineData("blank")]
+    public async Task CheckpointSummaryRejectsPrivateFieldsAndDifferentVerdicts(string change)
+    {
+        var (f, body) = Treasure(false);
+        await f.SaveAsync();
+        switch (change)
+        {
+            case "summary-only": body.Remove("playtestProgress"); body["objective"] = "private"; break;
+            case "objective": body["objective"] = "private"; break;
+            case "condition": body["condition"] = new JsonObject { ["expression"] = "secret" }; break;
+            case "state": body["device"]!["gameState"] = "private"; break;
+            case "result": body["result"]!["extra"] = "private"; break;
+            case "cli": body["cli"]!["runId"] = "another"; break;
+            case "verdict":
+                body["result"]!["status"] = "Passed";
+                body["cli"]!["status"] = "Passed";
+                body["cli"]!["exitCode"] = 0;
+                break;
+            case "blank": body["playtestProgress"]!["goal"]!["name"] = "\uFEFF "; break;
+        }
+        var queue = new RunOutbox(locks.FullName, locks.FullName);
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            queue.PreparePlaytestSummaryAsync(JsonSerializer.SerializeToElement(body), "registration", "consent"));
+        Assert.Empty(queue.PendingSummaryIds("registration"));
+        Assert.Empty(queue.PendingPlaytestEvidenceIds("registration"));
+    }
+
+    [Fact]
+    public async Task StandaloneSummaryStillAllowsTheExistingReportReceipt()
+    {
+        var (f, body) = Treasure(false);
+        await f.SaveAsync();
+        body["report"] = new JsonObject { ["sha256"] = new string('d', 64), ["bytes"] = 256 };
+        var queue = new RunOutbox(locks.FullName, locks.FullName);
+        await queue.PreparePlaytestSummaryAsync(JsonSerializer.SerializeToElement(body), "registration", "consent");
+        Assert.Equal(f.Identity.RunId, Assert.Single(queue.PendingSummaryIds("registration")));
     }
 
     [Fact]

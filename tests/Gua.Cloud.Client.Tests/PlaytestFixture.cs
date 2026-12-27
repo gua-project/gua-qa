@@ -15,7 +15,7 @@ internal sealed class PlaytestFixture
     internal PlaytestTimeline Timeline;
     internal PlaytestTrack<PlaytestAction> Actions;
     internal PlaytestTrack<PlaytestState> States;
-    internal readonly ReportEnvelope Envelope;
+    internal ReportEnvelope Envelope;
     internal readonly JsonElement Summary;
 
     internal PlaytestFixture(string runsDirectory, byte[]? video = null, PlaytestIdentity? identityOverride = null)
