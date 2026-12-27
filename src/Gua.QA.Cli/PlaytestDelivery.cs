@@ -11,7 +11,7 @@ internal static class PlaytestDelivery
         bool ReviewedForSecrets, PlaytestApproval[] Artifacts);
 
     // Re-read the Runner's policy on each attempt and keep it open for the operation.
-    private static FileStream HoldProfile(Settings initial, string profileId, bool recording = true)
+    internal static FileStream HoldProfile(Settings initial, string profileId, bool recording = true)
     {
         var path = initial.ConfigurationPath ?? throw new InvalidDataException("Missing Runner configuration.");
         var file = File.OpenRead(path);
@@ -19,7 +19,9 @@ internal static class PlaytestDelivery
         {
             var current = Settings.Read(file);
             if (current.StateDirectory != initial.StateDirectory || current.Cloud != initial.Cloud || current.Cloud == null ||
+                !initial.Profiles.TryGetValue(profileId, out var original) ||
                 !current.Profiles.TryGetValue(profileId, out var profile) || profile.Test.Type != "playtest" ||
+                original.DeviceId != profile.DeviceId || original.Source != profile.Source ||
                 profile.Output != "cloud" || recording && !profile.DeclarePlaytestRecording) throw new UnauthorizedAccessException("Playtest sharing is disabled.");
             return file;
         }
@@ -76,7 +78,7 @@ internal static class PlaytestDelivery
             var permission = JsonSerializer.Deserialize<Permission>(file, Settings.Json);
             if (permission is not { SchemaVersion: 1, ReviewedForSecrets: true } || permission.RunId != runId ||
                 permission.Cloud != settings.Cloud || string.IsNullOrWhiteSpace(permission.PolicyKey) ||
-                permission.Artifacts.Any(a => a == null))
+                permission.PolicyKey.StartsWith("review:", StringComparison.Ordinal) || permission.Artifacts.Any(a => a == null))
                 throw new UnauthorizedAccessException("Missing approval for this Run and destination.");
             return permission;
         }

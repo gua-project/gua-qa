@@ -59,6 +59,7 @@ public sealed partial class RunnerCloudClient
         var grant = await ExchangeAsync("runs:write", token);
         using var response = await RequestAsync(HttpMethod.Put, $"runs/{runId}/recording", grant.Access,
             manifest, token, HttpStatusCode.Created, HttpStatusCode.OK);
+        if (Field(await ParseAsync(response, token), "runId") != runId) throw InvalidResponse();
     }
 
     private async Task<string> UploadSnapshotAsync(string runId, string kind, byte[] content, string approvedSha256,

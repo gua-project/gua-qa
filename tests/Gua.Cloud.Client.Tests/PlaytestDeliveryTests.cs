@@ -54,7 +54,7 @@ public sealed partial class RunnerClientTests
                     reservations++;
                     if (offline) throw new HttpRequestException("Offline");
                     return Json(new { state = "ready", id = Guid.NewGuid() });
-                case "recording": associations++; return new(HttpStatusCode.Created);
+                case "recording": associations++; return Json(new { runId }, HttpStatusCode.Created);
                 default: throw new InvalidOperationException();
             }
         });

@@ -67,6 +67,8 @@ Content-Type: application/json
 
 [Reporting API と許可](reporting.md) ／ [データ型と照合](../src/Gua.Reporting/PlaytestEvidence.cs) ／ [Playtest #99](https://github.com/gua-project/gua-playtest/issues/99) ／ [Cloud #87](https://github.com/gua-project/gua-cloud/issues/87)
 
+[保存済み Run の CLI 手順と実 Scenario の往復試験](playtest-cloud.md)では、Playtest の承認済み出力を QA に取り込み、Cloud のローカル Worker とブラウザー上のプレイヤーで照合します。
+
 `artifacts.json` は従来の `playtest-run`、`playtest-primary`、`playtest-completion`、`playtest-result` に次の項目を各 1 件まで追加できます。全参照の `runId`、ルート内の相対 `path`、`bytes`、`sha256` を照合します。追加分はそれぞれ異なる非空の `artifactId`（UUID）を持ちます。元の 4 文書を添付には含めません。
 
 | ローカルの kind | 予約時の kind | 本文と制限 |
@@ -101,8 +103,8 @@ bun scripts/check-recording-contract.ts ../gua-cloud ./artifacts/review-example
 
 `summary.json`、`association.json`、`timeline.json`、送信前後の `numbered.mp4` と `received.mp4` を生成します。[試験](../scripts/test-playtest-evidence.py)は可変フレームレートの番号入り動画をデコードし、画像、サイズ、ハッシュ、時間単位 1/1000、PTS 0・40・120・160 を照合します。フレーム 1 の `runUs` は 40500、`open-menu` は −1400 µs、`menuOpen` は +500 µs です。フレーム 2 の観測時刻は不明で、関連操作・状態は推定しません。通常のライブラリは MP4 のコンテナを確認し、動画をデコードしません。
 
-### 受信側マージ後の確認
+### 結合確認
 
 - [Cloud #86](https://github.com/gua-project/gua-cloud/issues/86) で表示倍率・余白を変えて部品画像とコメント位置を復元し、承認操作や結果への影響がないことを確認します。
-- [Playtest #92](https://github.com/gua-project/gua-playtest/issues/92) と [#99](https://github.com/gua-project/gua-playtest/issues/99) の実 Scenario で録画と履歴を生成し、[Cloud #87](https://github.com/gua-project/gua-cloud/issues/87) でシーク後も同じフレーム・操作・状態に戻れることを確認します。中断、同意撤回、再送、公開対象外の状態、保持期限、権限も確認します。
+- [Playtest #99](https://github.com/gua-project/gua-playtest/issues/99) で実行した Godot の録画で、[Cloud #87](https://github.com/gua-project/gua-cloud/issues/87) の指定フレーム、操作・Game State、到達点を照合しました。[試験コード](../scripts/check-playtest-review.mjs) はダウンロードした映像と索引、未認証の拒否、プレイヤーの描画と時刻差を検証します。本番での保持期限の確認は別途必要です。
 - [Cloud #89](https://github.com/gua-project/gua-cloud/issues/89) の再実行・比較では、別ビルドの Run を維持し、同じフレーム番号だけで対応を決めないようにします。

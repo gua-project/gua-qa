@@ -89,6 +89,8 @@ public sealed partial class RunOutbox
             frames, observations = samples.OrderBy(s => s.Time).Select(s => s.Value)
         }, JsonSerializerOptions.Web);
         if (bytes.Length > 2 * 1024 * 1024) throw new InvalidDataException("Cloud timeline exceeds 2 MiB.");
+        if (ReviewedAnalysis.ContainsLikelySecret(System.Text.Encoding.UTF8.GetString(bytes)))
+            throw new InvalidDataException("Check approved recording observations for sensitive fields.");
         return bytes;
     }
 }

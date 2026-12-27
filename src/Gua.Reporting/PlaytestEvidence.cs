@@ -25,6 +25,34 @@ public sealed record PlaytestTimeline(int SchemaVersion, Guid ArtifactId, Playte
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? HasAudio { get; init; }
 }
+
+// The frame displayed at a recorded Run time is known only for a measured instant or
+// between adjacent measurements. Never seek across missing samples or past the last frame.
+public sealed class PlaytestFrameIndex
+{
+    private readonly PlaytestFrame[] measured;
+    private readonly long[] clock;
+
+    public PlaytestFrameIndex(PlaytestTimeline timeline)
+    {
+        measured = timeline.Frames.Where(f => f.RunUs.HasValue).ToArray();
+        clock = measured.Select(f => f.RunUs!.Value).ToArray();
+    }
+
+    public int? Find(long runUs)
+    {
+        int i = Array.BinarySearch(clock, runUs);
+        if (i < 0)
+        {
+            i = ~i - 1;
+            if (i < 0 || i + 1 == measured.Length || measured[i + 1].Number != measured[i].Number + 1 ||
+                measured[i + 1].GapBefore) return null;
+        }
+        else if (i > 0 && clock[i - 1] == runUs || i + 1 < clock.Length && clock[i + 1] == runUs) return null;
+        return measured[i].Number;
+    }
+}
+
 public sealed record PlaytestAction(string Id, long RunUs, string Kind, string Name);
 public sealed record PlaytestState(string Id, long RunUs, IReadOnlyDictionary<string, JsonElement> Values);
 public sealed record PlaytestTrack<T>(int SchemaVersion, Guid ArtifactId, PlaytestIdentity Identity,
@@ -182,6 +210,15 @@ public sealed partial class LocalReport
                     throw new InvalidDataException("Invalid presentation order or monotonic clock mapping.");
                 pts = frame.Pts;
                 lastObserved = frame.RunUs ?? lastObserved;
+            }
+            // Private histories may extend past the clip. Keep them for local analysis,
+            // but never accept a sharing projection that promises a seek into a gap.
+            if (points is { ApprovedForSharing: true, ReviewedForSecrets: true })
+            {
+                var mapping = new PlaytestFrameIndex(timeline);
+                foreach (var reach in points.Checkpoints.SelectMany(p => p.Reaches))
+                    if (reach.SyncKey != null && mapping.Find(reach.RunUs) == null)
+                        throw new InvalidDataException("Checkpoint sync key has no measured frame interval.");
             }
         }
 

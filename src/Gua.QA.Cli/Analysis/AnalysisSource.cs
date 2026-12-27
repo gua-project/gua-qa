@@ -32,12 +32,13 @@ internal sealed class AnalysisSource(SourcePlan plan, LocalReport report, Artifa
         PlaytestProgress? progress = null;
         if (prepared)
         {
-            (evidence, progress) = await report.ReadPreparedPlaytestAsync(await ReadProgressAsync(report, token), token);
+            (evidence, progress) = await report.ReadPreparedPlaytestAsync(await PlaytestImport.ReadProgressAsync(report, token), token);
             warnings.Add("localHandoffOnly");
         }
         else if (envelope!.TestType == "playtest")
         {
-            var snapshot = await report.ReadPlaytestSnapshotAsync(await ReadProgressAsync(report, token), token);
+            var snapshot = await report.ReadPlaytestSnapshotAsync(
+                await PlaytestImport.ReadProgressAsync(report, token, envelope.PlaytestProgressSha256), token);
             evidence = snapshot.Evidence;
             progress = snapshot.Progress;
         }
@@ -148,20 +149,6 @@ internal sealed class AnalysisSource(SourcePlan plan, LocalReport report, Artifa
         return await movie!.ReadAsync(selection.Frames, range.Value, plan.Audio, token);
     }
 
-    private static async Task<JsonElement?> ReadProgressAsync(LocalReport report, CancellationToken token)
-    {
-        // Only Playtest's explicit projection. Never read Planner input, objectives or raw state as progress.
-        const string name = "playtest-progress.json";
-        if (!File.Exists(Path.Combine(report.DirectoryPath, name))) return null;
-        using var file = report.OpenArtifact(name);
-        if (file.Length > 256 * 1024) throw new InvalidDataException();
-        using var doc = await JsonDocument.ParseAsync(file, new JsonDocumentOptions { AllowDuplicateProperties = false }, token);
-        var value = doc.RootElement;
-        if (value.TryGetProperty("details", out var details)) value = details;
-        if (value.TryGetProperty("playtestProgress", out var progress)) value = progress;
-        return value.ValueKind == JsonValueKind.Null ? null : value.Clone();
-    }
-
     internal static Interval[] Select(AnalysisOptions options, long duration, Observation[] events,
         IEnumerable<Interval> gaps)
     {
@@ -175,25 +162,13 @@ internal sealed class AnalysisSource(SourcePlan plan, LocalReport report, Artifa
     private static Observation[] MapObservations(PlaytestEvidence evidence, PlaytestProgress? progress,
         Sample[] frames, List<string> warnings)
     {
-        var timeline = evidence.Timeline!;
+        var index = new PlaytestFrameIndex(evidence.Timeline!);
         List<Observation> mapped = [];
-        var known = frames.Where(f => f.RunUs != null).ToArray();
-        var clock = known.Select(f => f.RunUs!.Value).ToArray();
         bool unmapped = false;
         void Add(string kind, string id, long runUs, int? occurrence = null)
         {
-            // Associate with the displayed frame only for an exact observation or a bounded
-            // interval between consecutive measured clocks. Never interpolate a missing clock.
-            int i = Array.BinarySearch(clock, runUs);
-            if (i < 0)
-            {
-                i = ~i - 1;
-                if (i < 0 || i + 1 == known.Length || known[i + 1].Number != known[i].Number + 1 ||
-                    timeline.Frames[known[i + 1].Number].GapBefore) { unmapped = true; return; }
-            }
-            else if (i > 0 && clock[i - 1] == runUs || i + 1 < known.Length && clock[i + 1] == runUs)
-            { unmapped = true; return; }
-            mapped.Add(new(kind, id, runUs, known[i].MediaUs, occurrence));
+            if (index.Find(runUs) is not int i) { unmapped = true; return; }
+            mapped.Add(new(kind, id, runUs, frames[i].MediaUs, occurrence));
         }
 
         if (evidence.Actions == null) warnings.Add("actionsMissing");

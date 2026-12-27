@@ -18,7 +18,15 @@ public sealed partial class RunnerClientTests
             new string('a', 64), "build-47", new string('b', 64), new string('c', 64)));
         f.WriteJson("result", body["result"]!);
         if (recording)
+        {
+            // Cover the treasure Scenario's measured reaches and keep the unselected tracks linked.
+            f.Timeline = f.Timeline with { Frames = [new(0, 0, 0), new(1, 43_000, 43_000_000),
+                new(2, 201_000, 201_000_000), new(3, 222_000, 222_000_000)] };
+            var index = PlaytestAsset.From(f.WriteJson("timeline", f.Timeline, f.Timeline.ArtifactId));
+            f.WriteJson("actions", f.Actions with { Timeline = index }, f.Actions.ArtifactId);
+            f.WriteJson("states", f.States with { Timeline = index }, f.States.ArtifactId);
             body["recording"] = JsonNode.Parse(f.Summary.GetProperty("recording").GetRawText());
+        }
         else f.Files.RemoveAll(a => a.ArtifactId.HasValue);
         return (f, body);
     }
@@ -74,7 +82,7 @@ public sealed partial class RunnerClientTests
                 return new(HttpStatusCode.NoContent);
             }
             Assert.Equal("recording", path);
-            return new(HttpStatusCode.Created);
+            return Json(new { runId }, HttpStatusCode.Created);
         });
         RunOutbox Open() => new(locks.FullName, locks.FullName);
         await Open().PreparePlaytestSummaryAsync(JsonSerializer.SerializeToElement(body), client.RegistrationKey, "consent");
