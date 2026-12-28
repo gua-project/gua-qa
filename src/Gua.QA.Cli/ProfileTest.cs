@@ -58,7 +58,23 @@ internal sealed class ProfileTest(Settings settings, string profileId, Profile p
             a.Kind is "playtest-run" or "playtest-primary" or "playtest-completion" or "playtest-result" or
             PlaytestEvidence.VideoKind or PlaytestEvidence.TimelineKind or PlaytestEvidence.ActionsKind or PlaytestEvidence.StatesKind);
         if (playtest)
+        {
+            // The adapter exit includes post-processing (e.g. exit 11 with a Passed primary verdict).
+            // Preserve Playtest's own status independently of that exit and of any Cloud transfer.
+            if (artifacts.Where(a => a.Kind == "playtest-result").ToArray() is [var reference])
+            {
+                using var document = JsonDocument.Parse(await report.ReadVerifiedAsync(reference, 16 * 1024 * 1024, token),
+                    new JsonDocumentOptions { AllowDuplicateProperties = false });
+                if (document.RootElement.TryGetProperty("status", out var status))
+                {
+                    var verdict = status.ValueKind == JsonValueKind.String ? status.GetString() : null;
+                    if (verdict is not ("Passed" or "Failed" or "Invalid" or "TimedOut" or "Aborted" or "Unverified"))
+                        throw new InvalidDataException("Invalid Playtest result status.");
+                    envelope = envelope with { Status = verdict.ToLowerInvariant() };
+                }
+            }
             await report.SavePlaytestAsync(envelope with { Artifacts = [] }, token);
+        }
         else
         {
             await report.SaveAsync(envelope, token);

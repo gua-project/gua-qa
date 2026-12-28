@@ -14,23 +14,35 @@ namespace Gua.Cloud.Client.Tests;
 public sealed partial class RunnerClientTests
 {
     [Theory]
-    [InlineData("local", false)]
-    [InlineData("local", true)]
-    [InlineData("cloud", true)]
-    public async Task PlaytestAdapterResultSurvivesCliAndOnlyCurrentRunnerApprovalsAllowTransfer(string output, bool withMedia)
+    [InlineData("local", false, 0)]
+    [InlineData("local", true, 0)]
+    [InlineData("cloud", true, 0)]
+    [InlineData("cloud", true, 11)]
+    [InlineData("cloud", true, 3)]
+    public async Task PlaytestAdapterResultSurvivesCliAndOnlyCurrentRunnerApprovalsAllowTransfer(
+        string output, bool withMedia, int exit)
     {
         var f = new PlaytestFixture(Path.Combine(locks.FullName, "runs"));
         if (!withMedia) f.Files.RemoveAll(a => a.ArtifactId.HasValue);
-        f.Manifest();
         string runId = f.Identity.RunId;
+        var status = exit == 3 ? "TimedOut" : "Passed";
+        var reason = exit == 3 ? "MaxDuration" : "GoalSatisfied";
+        var complete = exit != 11;
+        if (exit != 0)
+            f.WriteJson("result", new { runId, status, reason, origin = "Condition", postProcessing = new { complete } });
+        f.Manifest();
         var original = File.ReadAllBytes(f.PathOf("result.json"));
         var cloud = new CloudSettings("project", "runner", "https://cloud.example");
         string config = Path.Combine(locks.FullName, "gua-qa.json");
         var device = Guid.NewGuid();
         string host = Path.GetFullPath(Path.Combine(RuntimeEnvironment.GetRuntimeDirectory(), "../../..",
             OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet"));
+        TestSpec adapter = exit == 0 ? new("playtest", host, ["--list-sdks"]) : OperatingSystem.IsWindows()
+            ? new("playtest", Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"),
+                ["-NoProfile", "-NonInteractive", "-Command", $"exit {exit}"])
+            : new("playtest", "/bin/sh", ["-c", $"exit {exit}"]);
         var profile = new Profile(new Existing("game", "game", f.Identity.BuildSha256),
-            new("playtest", host, ["--list-sdks"]), device, output, DeclarePlaytestRecording: true);
+            adapter, device, output, DeclarePlaytestRecording: true);
         void Configure(string mode, bool declare = true) => File.WriteAllBytes(config, JsonSerializer.SerializeToUtf8Bytes(
             new Settings(1, locks.FullName, locks.FullName, new() { ["desktop"] = profile with { Output = mode, DeclarePlaytestRecording = declare } }, cloud), Settings.Json));
         Configure(output);
@@ -45,6 +57,9 @@ public sealed partial class RunnerClientTests
                 case "runs":
                     var summary = await request.Content!.ReadFromJsonAsync<JsonElement>();
                     Assert.Equal(runId, summary.GetProperty("runId").GetString());
+                    Assert.Equal(status, summary.GetProperty("result").GetProperty("status").GetString());
+                    Assert.Equal(complete, summary.GetProperty("result").GetProperty("postProcessingComplete").GetBoolean());
+                    Assert.Equal(exit, summary.GetProperty("cli").GetProperty("exitCode").GetInt32());
                     Assert.False(summary.TryGetProperty("artifacts", out _));
                     Assert.Equal(JsonValueKind.Null, summary.GetProperty("report").ValueKind);
                     summaries++;
@@ -62,6 +77,8 @@ public sealed partial class RunnerClientTests
         {
             var summary = System.Text.Json.Nodes.JsonObject.Create(f.Summary)!;
             summary.Remove("recording");
+            summary["result"] = JsonSerializer.SerializeToNode(new { runId, status, reason, origin = "Condition", postProcessingComplete = complete });
+            summary["cli"] = JsonSerializer.SerializeToNode(new { runId, status, reason, exitCode = exit, postProcessingComplete = complete });
             summary["report"] = JsonSerializer.SerializeToNode(new { sha256 = f.Approvals[0].Sha256, bytes = f.Approvals[0].Bytes });
             File.WriteAllText(f.PathOf("cloud-run.json"), summary.ToJsonString());
         }
@@ -69,7 +86,10 @@ public sealed partial class RunnerClientTests
         await using var session = new LocalProcessDevice(device).Open();
         var context = new Gua.Execution.ExecutionContext(device, new(locks.FullName, "game", f.Identity.BuildSha256, null), session);
         var job = await test.ExecuteAsync(new JobAttempt(new JobAssignment("local", "local", "desktop"), runId), context, default);
-        Assert.Equal(0, job.ExitCode);
+        Assert.Equal(exit, job.ExitCode);
+        var saved = await f.Report.ReadEnvelopeAsync();
+        Assert.Equal(status.ToLowerInvariant(), saved.Status);
+        Assert.Equal(exit, saved.ExitCode);
         Assert.Null(job.RegisteredRunId);
         Assert.Equal(original, File.ReadAllBytes(f.PathOf("result.json")));
         Assert.Equal(withMedia ? 8 : 4, (await f.Report.ReadEnvelopeAsync()).Artifacts.Count);

@@ -49,7 +49,7 @@ queue.PrepareSummary(summary, client.RegistrationKey, policyKey);
 await queue.SendSummaryAsync(envelope.RunId, client, AuthorizeAsync, token);
 ~~~
 
-- SavePlaytestAsync は run、primary、completion、result の各 playtest-* 種別と対応する .json ファイルを照合します。参照の Run ID、相対パス、バイト数、SHA-256 を確認し、envelope.json を一度だけ作ります。元の result.json を保持し、転送状態だけを transfer.json に更新します。各文書の内容と判定の整合性は Playtest が検証します。
+- SavePlaytestAsync は run、primary、completion、result の各 playtest-* 種別と対応する .json ファイルを照合します。参照の Run ID、相対パス、バイト数、SHA-256 を確認し、envelope.json を一度だけ作ります。元の result.json を保持し、転送状態だけを transfer.json に更新します。プロファイル実行時も Playtest の result.json に記録された判定とアダプターの終了コードを別々に保存します。たとえば判定が `Passed` で後処理が未完了のときは `passed` と終了コード 11 を維持します。各文書の内容と判定の整合性は Playtest が検証します。
 - summary は同じ runId を持つ検証済み v1 の JsonElement です。policyKey は同意時のポリシーを識別する秘密を含まない値にします。認証情報を含めないでください。確定後の再登録は拒否されます。添付の承認と転送は ArtifactOutbox で別に行い、Run の送信からは起動しません。
 - AuthorizeAsync は保存済み本文、保存時の policyKey、CancellationToken を受け取り、`Task<IAsyncDisposable?>` を返します。送信のたびにポリシーファイルを読み直し、同意、登録先、ポリシーの一致、本文と対象 Run を検証します。許可時は読み取り用に開いたストリーム等を返します。キューは通信終了まで保持してから破棄します。拒否時は呼び出し側でストリームを閉じて null を返すと、通信前に UnauthorizedAccessException になります。転送状態は `Failed` となり、未送信の本文と元の判定は残ります。
 - 再起動後は同じディレクトリを指定し、`queue.PendingSummaryIds(client.RegistrationKey)` の各 ID で SendSummaryAsync を呼びます。再試行の間隔は呼び出し側で管理します。応答喪失時は同じ ID と本文を再送するため、受信側も Run ID で重複を処理する必要があります。送信済み記録は削除しません。[再送と同意撤回のテスト](../tests/Gua.Cloud.Client.Tests/QaRunOutboxTests.cs) を参照してください。
@@ -73,7 +73,7 @@ if (evidence?.Timeline is { Frames.Count: > 1 })
 }
 ~~~
 
-サマリーを共有する場合は、上の `PrepareSummary` の代わりに `await queue.PreparePlaytestSummaryAsync(summary, client.RegistrationKey, policyKey, token)` を使います。呼び出し元が検証した v1 サマリーの Run、Scenario、版、ビルドと環境を追加成果物と照合し、本文を固定します。CLI は 4 文書のマニフェストを使う場合に `report` を `null` とします。`SendSummaryAsync` は添付を転送しません。
+サマリーを共有する場合は、上の `PrepareSummary` の代わりに `await queue.PreparePlaytestSummaryAsync(summary, client.RegistrationKey, policyKey, token)` を使います。呼び出し元が検証した v1 サマリーの Run、Scenario、版、ビルドと環境を追加成果物と照合し、本文を固定します。サマリーと添付の一括承認や CLI の 4 文書のマニフェストでは `report` を `null` とします。サマリー単独の場合は、既存の `report` の受領情報（`sha256` と `bytes` のみ）も指定できます。`SendSummaryAsync` は添付を転送しません。
 
 サマリーと添付を一緒に承認する場合は `await queue.PreparePlaytestDeliveryAsync(summary, client.RegistrationKey, policyKey, approvals, retry, token)` を使います。`approvals` は確認済みの `PlaytestApproval` の一覧です。空のときは動画の申告を省きます。ホスト側で承認した本文と全添付を識別できる `policyKey` を渡してください。CLI は承認ファイルの SHA-256 に `review:` を付けた値をこの経路専用に使います。初回は `retry: false` で両方を検証してから保存します。中断後は `retry: true` で同一のサマリーと承認を確認し、未作成の添付キューを補完できます。その後 `SendSummaryAsync`、添付があれば `SendPlaytestEvidenceAsync` の順に呼び、各段階で現在の承認を再確認します。
 
@@ -145,8 +145,9 @@ CLI では次の例のような JSON を Runner が管理するディレクト�
 [QA #62](https://github.com/gua-project/gua-qa/issues/62) の公開 API では、Playtest が共有を許可した [PlaytestProgressV1](https://github.com/gua-project/gua-cloud/blob/2d990d66d3d119a12ae1a90da60939c849e99c2e/cloud/playtest-contract.ts) を v1 サマリーの `playtestProgress` に設定します。[宝箱 A/B/C の例](../tests/Gua.Cloud.Client.Tests/treasure-run.json) と[再送試験](../tests/Gua.Cloud.Client.Tests/PlaytestProgressTests.cs)を参照してください。保存済み Run を CLI から共有する場合は、取り込み時に Playtest の応答を `--prepared` で指定し、`preview` で `--progress` を選びます。
 
 - ローカルでは4文書に元の判定と履歴を残します。共有用データだけを `await report.ValidatePlaytestProgressAsync(progress, token)` で照合できます。この呼び出しは送信しません。
+- 取り込み時に `PlaytestProgressSha256` を固定した場合、進捗を指定すると保存済み `playtest-progress.json` のバイト列とハッシュを確認し、指定された JSON の内容も照合します。オブジェクトのキー順は問いません。表示名、履歴、`syncKey` などの差し替えは拒否します。進捗を共有しない場合は項目ごと省略できます。固定情報がない旧 Run には従来の照合を適用します。
 - 共有時は Run ごとに許可された到達点を選び、定義順を維持します。表示名・説明は許可された項目だけに付けます。AI 利用や録画の許可を共有許可に流用せず、機密確認後にだけ `approvedForSharing` と `reviewedForSecrets` を true にします。条件式や objective、生の状態は含めません。
-- `PreparePlaytestSummaryAsync` で検証と保存を行い、上記の `SendSummaryAsync` で再送のたびに本文全体の同意を確認します。動画なしでも利用できます。未対応の Cloud が拒否した場合も本文を削らず、同じキューを保持します。
+- `PreparePlaytestSummaryAsync` は進捗の有無にかかわらず、選択した項目の形式と保存済みの判定・終了コードを照合します。未定義の項目を含むサマリーはキューに追加できません。検証・保存後は、上記の `SendSummaryAsync` で再送のたびに本文全体の同意を確認します。動画なしでも利用できます。未対応の Cloud が拒否した場合も本文を削らず、同じキューを保持します。
 - 動画を共有する場合は、承認済みサマリーの各到達回が索引にも入ります。添付の承認時にこの対応も確認します。索引には機械 ID、runUs、任意の syncKey を使い、表示名を入れません。 同期キーは計測済みのフレーム時刻、または連続する計測の間に限って受け入れます。欠測や収録終了後の到達は、同期キーを付けずに共有できます。
 
 ## 切り替え
