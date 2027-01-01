@@ -10,7 +10,7 @@ if not re.fullmatch(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", version):
 assets = Path(directory)
 base = f"https://github.com/gua-project/gua-qa/releases/download/gua-qa-v{version}"
 package = "GuaProject.GuaQA"
-schema = "1.9.0"
+schema = "1.28.0"
 
 
 def digest(name):
