@@ -313,26 +313,84 @@ Pass `GUA_QA_BASELINE_DIRECTORY` as `ScreenshotOptions.BaselineDirectory`, `GUA_
 
 ### Compare multiple screens in one game session
 
-[SettingsVisual](../examples/SettingsVisual/Program.cs) compares the title, settings and pause screens using one game process and connection. The adapter handles input and waits. For example, it waits for the settings fade to finish and the heading to appear. Each capture uses a frame newer than the one at arrival.
+#### Create a profile for your own game
 
-Define a shared environment, resolution and ordered checkpoints under `test.scenario`. IDs must be unique within the scenario. Add `sha256` to an individual checkpoint to pin its baseline. Choose either `test.scenario` or the single-screen `test.baseline` per profile.
+Prepare a desktop game build and a Visual adapter that navigates the game, waits for each screen and captures it. You can skip `New-Profile.ps1` for your own game.
+
+In the development build, use these commands to compare three screens. Adjust the paths and capture settings to your game.
+
+```sh
+gua-qa init C:/Games/MyGame/MyGame.exe --name desktop --type visual --adapter C:/Tools/MyVisualAdapter.exe --environment windows-gl --width 640 --height 360 --checkpoints title,settings-open,pause-menu
+gua-qa run desktop
+```
+
+After the first run, use `gua-qa baseline review desktop` to review each image individually, then rerun the profile.
+
+For manual setup, save this example as `gua-qa.json`. If you already have a configuration, add the `desktop` entry under `profiles` and adjust its paths relative to your existing `productRoot`.
 
 ```json
 {
-  "environment": "windows-gl",
-  "width": 640,
-  "height": 360,
-  "checkpoints": [{"id":"title"}, {"id":"settings-open"}, {"id":"pause-menu"}]
+  "schemaVersion": 1,
+  "productRoot": "C:/Games/MyGame",
+  "stateDirectory": "C:/GuaQA/state",
+  "profiles": {
+    "desktop": {
+      "deviceId": "2483bcf5-ba22-47de-acb5-07d851110869",
+      "source": {
+        "provider": "existing",
+        "productPath": "MyGame.exe",
+        "entryPoint": "MyGame.exe",
+        "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      },
+      "test": {
+        "type": "visual",
+        "executable": "C:/Tools/MyVisualAdapter.exe",
+        "scenario": {
+          "environment": "windows-gl",
+          "width": 640,
+          "height": 360,
+          "checkpoints": [{"id":"title"}, {"id":"settings-open"}, {"id":"pause-menu"}]
+        }
+      },
+      "output": "local"
+    }
+  }
 }
 ```
 
-For your game, omit the single-screen `--baseline` and supply these options when creating the Visual profile. Match the IDs and order to your adapter.
+1. Set the directories and fixed device UUID as described in [Profiles](#profiles). Both `productPath` and `entryPoint` are relative to `productRoot`. Replace the dummy `sha256` with the actual SHA-256 of the game executable.
+2. Set `test.executable` to the absolute path of your adapter. Match the environment, resolution and ordered checkpoint IDs in `test.scenario` to the captures. IDs must be unique within the scenario. Add `sha256` to an individual checkpoint to pin its baseline. Choose either `test.scenario` or the single-screen `test.baseline` per profile.
+3. Validate the configuration and run it using the key from `profiles` as `--profile`.
 
-```text
---environment windows-gl --width 640 --height 360 --checkpoints title,settings-open,pause-menu
+```sh
+gua-qa validate --config ./gua-qa.json
+gua-qa run --config ./gua-qa.json --profile desktop
 ```
 
-The following `New-Profile.ps1` is specific to the SettingsVisual sample. It also copies the game and imports it into Godot.
+For each `baseline_missing` entry in `visualCheckpoints` in `envelope.json`, review its `actual.png`. Substitute the run ID, checkpoint ID and reviewed image hash below, approve each image and rerun.
+
+```sh
+gua-qa baseline approve --config ./gua-qa.json --profile desktop --run <runId> --checkpoint settings-open --reviewed-sha256 <sha256>
+```
+
+#### Adapter contract and Cloud output
+
+`GUA_QA_VISUAL_PLAN` points to an absolute JSON file path. Each array entry contains `id`, comparison `name`, `variant` and baseline `sha256` (null if missing). Use the shared `GUA_QA_BASELINE_DIRECTORY`. Write each comparison JSON and images under `visual/check-<id>/` and declare them in `artifacts.json` as `comparison` and `image` respectively. Register failure details as `unreachable.txt` or `capture_failed.txt` directly under that checkpoint directory. Continue after missing baselines, pixel differences or dimension mismatches. Stop after navigation or capture failures.
+
+Cloud output includes `visualCheckpoints` in Run v2. Images stay local until reviewed. To upload and associate one with a submitted run, specify its checkpoint, role (`actual`, `expected` or `diff`) and reviewed SHA-256. The `expected` hash must match the baseline used.
+
+```powershell
+gua-qa artifacts send --config ./gua-qa.json --run <runId> --checkpoint settings-open --role actual --reviewed-sha256 <sha256>
+gua-qa artifacts retry --config ./gua-qa.json
+```
+
+Use `retry` only after interruption. Sharing an image, commenting on it and approving a baseline are separate actions.
+
+#### Set up and run the SettingsVisual sample only
+
+Follow these steps from the repository root only to try the sample. `New-Profile.ps1` copies the sample game and add-on into a fresh directory, imports the game with Godot and generates `gua-qa.json` with a `desktop` profile. `$config` holds the generated file path.
+
+[SettingsVisual](../examples/SettingsVisual/Program.cs) compares the title, settings and pause screens using one game process and connection. The adapter handles input and waits. For example, it waits for the settings fade to finish and the heading to appear. Each capture uses a frame newer than the one at arrival.
 
 Install the .NET 10 SDK, PowerShell 7, Godot 4.7 with desktop rendering and the [Gua 1.5.0 Godot add-on](https://github.com/gua-project/gua/releases/tag/gua-v1.5.0). Extract `gua-godot-addon-v1.5.0.zip` and adjust the paths below. On Windows use the main Godot executable because `_console.exe` launches a separate process.
 
@@ -356,24 +414,11 @@ gua-qa run --config $config --profile desktop
 
 After all three approvals, the same environment should pass. Append `"--changed"` to `gameArguments` and rerun. Only settings should differ. The sequence `matched / pixel_difference / matched` fails the run. Each checkpoint references its images and baseline SHA-256 when available. Failure to reach a screen gives `unreachable`, a capture error gives `capture_failed`, and remaining checkpoints are `not_run`.
 
-**Adapter contract**
-
-`GUA_QA_VISUAL_PLAN` points to an absolute JSON file path. Each array entry contains `id`, comparison `name`, `variant` and baseline `sha256` (null if missing). Use the shared `GUA_QA_BASELINE_DIRECTORY`. Write each comparison JSON and images under `visual/check-<id>/` and declare them in `artifacts.json` as `comparison` and `image` respectively. Register failure details as `unreachable.txt` or `capture_failed.txt` directly under that checkpoint directory. Continue after missing baselines, pixel differences or dimension mismatches. Stop after navigation or capture failures.
-
-Cloud output includes `visualCheckpoints` in Run v2. Images stay local until reviewed. To upload and associate one with a submitted run, specify its checkpoint, role (`actual`, `expected` or `diff`) and reviewed SHA-256. The `expected` hash must match the baseline used.
-
-```powershell
-gua-qa artifacts send --config ./gua-qa.json --run <runId> --checkpoint settings-open --role actual --reviewed-sha256 <sha256>
-gua-qa artifacts retry --config ./gua-qa.json
-```
-
-Use `retry` only after interruption. Sharing an image, commenting on it and approving a baseline are separate actions.
-
 Run the integration test with `python scripts/test-settings-visual.py --godot <godot-executable> --addon <addons/gua>`. If port 18765 is busy, use `--port` for the test or `-Port` when generating the profile.
 
 ### Compare buttons and menus in the same run
 
-Build the CLI from this branch. Add `-Components` to the `New-Profile.ps1` command above and use a fresh directory. This inserts the following checkpoints between `settings-open` and `pause-menu`, for a total of six comparisons.
+For the SettingsVisual sample, build the CLI from this branch. Add `-Components` to the `New-Profile.ps1` command above and use a fresh directory. This inserts the following checkpoints between `settings-open` and `pause-menu`, for a total of six comparisons.
 
 ```json
 [

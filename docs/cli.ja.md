@@ -300,26 +300,84 @@ gua-qa baseline approve --config ./gua-qa.json --profile desktop --png $png --re
 
 ### 1回のゲーム起動で複数の画面を比較する
 
-[SettingsVisual](../examples/SettingsVisual/Program.cs) は、同じゲームプロセスと接続を使ってタイトル、設定、ポーズを順に比較します。各場面の操作と待機条件はアダプターに書きます。設定画面ではフェードが完了して見出しが表示されるのを待ち、各場面に到達した時点より新しいフレームを撮影します。
+#### 自作ゲーム用のプロファイルを作成する
 
-プロファイルの `test.scenario` で共通の環境、解像度、順序付きのチェックポイントを宣言します。各 ID は同じシナリオ内で一意です。個別に承認版を固定する場合は該当項目に `sha256` を追加します。単画面アダプターの `test.baseline` は従来どおり使用できます。同一プロファイルでの併用はできません。
+ビルド済みのデスクトップゲームと、そのゲームを操作・撮影する Visual アダプターを用意します。画面遷移や撮影前の待機条件はアダプターに実装します。自作ゲームに `New-Profile.ps1` は不要です。
+
+開発版では、次のコマンドで3画面の比較を設定できます。パスと撮影条件を自分のゲームに合わせてください。
+
+```sh
+gua-qa init C:/Games/MyGame/MyGame.exe --name desktop --type visual --adapter C:/Tools/MyVisualAdapter.exe --environment windows-gl --width 640 --height 360 --checkpoints title,settings-open,pause-menu
+gua-qa run desktop
+```
+
+初回は `gua-qa baseline review desktop` で各画像を確認・承認してから再実行します。
+
+手動で設定する場合は、次の例を `gua-qa.json` として保存します。既存の設定に追加する場合は、`profiles` に `desktop` の項目を追加し、既存の `productRoot` に合わせてパスを調整します。
 
 ```json
 {
-  "environment": "windows-gl",
-  "width": 640,
-  "height": 360,
-  "checkpoints": [{"id":"title"}, {"id":"settings-open"}, {"id":"pause-menu"}]
+  "schemaVersion": 1,
+  "productRoot": "C:/Games/MyGame",
+  "stateDirectory": "C:/GuaQA/state",
+  "profiles": {
+    "desktop": {
+      "deviceId": "2483bcf5-ba22-47de-acb5-07d851110869",
+      "source": {
+        "provider": "existing",
+        "productPath": "MyGame.exe",
+        "entryPoint": "MyGame.exe",
+        "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      },
+      "test": {
+        "type": "visual",
+        "executable": "C:/Tools/MyVisualAdapter.exe",
+        "scenario": {
+          "environment": "windows-gl",
+          "width": 640,
+          "height": 360,
+          "checkpoints": [{"id":"title"}, {"id":"settings-open"}, {"id":"pause-menu"}]
+        }
+      },
+      "output": "local"
+    }
+  }
 }
 ```
 
-自作ゲームでは、Visual プロファイルの作成時に単画面用の `--baseline` を省き、次のオプションを指定します。チェックポイント ID と順序はアダプターに合わせてください。
+1. [プロファイル](#プロファイル)の説明に従って保存先と端末の固定 UUID を設定します。`productPath` と `entryPoint` は `productRoot` からの相対パスです。例の `sha256` はダミーなので、起動ファイルの実際の SHA-256 に置き換えます。
+2. `test.executable` にアダプターの絶対パスを指定します。`test.scenario` の環境名、解像度、チェックポイントの ID と順序を撮影内容に合わせます。ID はシナリオ内で一意にします。個別に承認版を固定する場合は該当項目に `sha256` を追加します。単画面用の `test.baseline` とは併用できません。
+3. 設定を検証し、`profiles` のキーを `--profile` に指定して実行します。
 
-```text
---environment windows-gl --width 640 --height 360 --checkpoints title,settings-open,pause-menu
+```sh
+gua-qa validate --config ./gua-qa.json
+gua-qa run --config ./gua-qa.json --profile desktop
 ```
 
-以下の `New-Profile.ps1` は SettingsVisual サンプル専用です。ゲームのコピーと Godot のインポートも行います。
+基準画像がない場合は、`envelope.json` の `visualCheckpoints` で `baseline_missing` の項目を確認します。各 `actual.png` を確認し、次の例の Run ID、チェックポイント ID、画像の SHA-256 を置き換えて承認してから再実行します。
+
+```sh
+gua-qa baseline approve --config ./gua-qa.json --profile desktop --run <runId> --checkpoint settings-open --reviewed-sha256 <sha256>
+```
+
+#### アダプター契約と Cloud 出力
+
+CLI は `GUA_QA_VISUAL_PLAN` に JSON ファイルの絶対パスを渡します。配列の各要素は `id`、比較名 `name`、`variant`、準備できた基準画像の `sha256`（欠損時は null）を持ちます。比較には共通の `GUA_QA_BASELINE_DIRECTORY` を使います。各チェックポイントの比較 JSON と画像を `visual/check-<id>/` 以下に保存し、通常の `artifacts.json` に宣言します。比較 JSON の kind は `comparison`、画像は `image` です。到達・撮影失敗の詳細は同ディレクトリ直下の `unreachable.txt` または `capture_failed.txt` として登録します。欠損・画素差分・寸法不一致の後は比較を続け、到達・撮影失敗の後は打ち切ります。
+
+Cloud 出力では Run v2 に `visualCheckpoints` を含めます。画像は自動送信されません。送信済み Run に画像を関連付けるには、内容を確認した画像の SHA-256 と、対応するチェックポイント ID、用途（`actual`、`expected`、`diff`）を指定します。`expected` には比較で使った基準画像のハッシュが必要です。
+
+```powershell
+gua-qa artifacts send --config ./gua-qa.json --run <runId> --checkpoint settings-open --role actual --reviewed-sha256 <sha256>
+gua-qa artifacts retry --config ./gua-qa.json
+```
+
+`retry` は中断時だけ使用します。画像の共有・位置コメント・基準画像の承認は別々の操作です。
+
+#### SettingsVisual サンプル専用のセットアップと実行
+
+以下はリポジトリ直下でサンプルを試す場合だけの手順です。`New-Profile.ps1` は新しいフォルダーにサンプルゲームとアドオンをコピーし、Godot でインポートしてから、`desktop` を含む `gua-qa.json` を生成します。`$config` にはそのファイルのパスが入ります。
+
+[SettingsVisual](../examples/SettingsVisual/Program.cs) は、同じゲームプロセスと接続を使ってタイトル、設定、ポーズを順に比較します。各場面の操作と待機条件はアダプターに書きます。設定画面ではフェードが完了して見出しが表示されるのを待ち、各場面に到達した時点より新しいフレームを撮影します。
 
 .NET 10 SDK、PowerShell 7、デスクトップ描画が可能な Godot 4.7 と [Gua 1.5.0 の Godot アドオン](https://github.com/gua-project/gua/releases/tag/gua-v1.5.0) を用意してください。`gua-godot-addon-v1.5.0.zip` を展開し、次の例のパスを手元のものに置き換えます。Windows では Godot 本体の exe を指定します（`_console.exe` は別プロセスを起動するため使えません）。
 
@@ -343,22 +401,11 @@ gua-qa run --config $config --profile desktop
 
 3件とも承認すると同じ環境での再実行は成功します。設定ファイルの `gameArguments` の末尾に `"--changed"` を追加して再実行すると、設定画面だけに画素差分が生じます。内訳は `matched / pixel_difference / matched` で、Run 全体は失敗します。各項目から実画像・差分画像などの成果物、使用した基準画像の SHA-256 を確認できます。状態に到達できなかった場合はその項目が `unreachable`、以降は `not_run` です。撮影中のエラーは `capture_failed` として区別します。
 
-**アダプター契約**　CLI は `GUA_QA_VISUAL_PLAN` に JSON ファイルの絶対パスを渡します。配列の各要素は `id`、比較名 `name`、`variant`、準備できた基準画像の `sha256`（欠損時は null）を持ちます。比較には共通の `GUA_QA_BASELINE_DIRECTORY` を使います。各チェックポイントの比較 JSON と画像を `visual/check-<id>/` 以下に保存し、通常の `artifacts.json` に宣言します。比較 JSON の kind は `comparison`、画像は `image` です。到達・撮影失敗の詳細は同ディレクトリ直下の `unreachable.txt` または `capture_failed.txt` として登録します。欠損・画素差分・寸法不一致の後は比較を続け、到達・撮影失敗の後は打ち切ります。
-
-Cloud 出力では Run v2 に `visualCheckpoints` を含めます。画像は自動送信されません。送信済み Run に画像を関連付けるには、内容を確認した画像の SHA-256 と、対応するチェックポイント ID、用途（`actual`、`expected`、`diff`）を指定します。`expected` には比較で使った基準画像のハッシュが必要です。
-
-```powershell
-gua-qa artifacts send --config ./gua-qa.json --run <runId> --checkpoint settings-open --role actual --reviewed-sha256 <sha256>
-gua-qa artifacts retry --config ./gua-qa.json
-```
-
-`retry` は中断時だけ使用します。画像の共有・位置コメント・基準画像の承認は別々の操作です。
-
 実機検証は `python scripts/test-settings-visual.py --godot <Godot本体> --addon <addons/gua>` で実行できます。ポート 18765 が使用中なら `--port`、プロファイル生成時は `-Port` で変更できます。
 
 ### ボタンとメニューを同じ Run で比較する
 
-このブランチの CLI をビルドし、上の `New-Profile.ps1` に `-Components` を追加して新しいフォルダーに生成します。`settings-open` と `pause-menu` の間に、次のような部品チェックポイントが入ります。全画面の 3 件と合わせて 6 件を比較します。
+SettingsVisual サンプルで試す場合は、このブランチの CLI をビルドし、上の `New-Profile.ps1` に `-Components` を追加して新しいフォルダーに生成します。`settings-open` と `pause-menu` の間に、次のような部品チェックポイントが入ります。全画面の 3 件と合わせて 6 件を比較します。
 
 ```json
 [
