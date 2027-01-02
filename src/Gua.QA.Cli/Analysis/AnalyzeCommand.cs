@@ -7,7 +7,7 @@ internal sealed record AnalyzeCommand(string? RunId, string? Compare, string? St
 {
     internal const string Usage = """
         gua-qa analyze --run <id> [--compare <id>] [--config <file> | --state-directory <dir>]
-        gua-qa run --config <file> --profile <id> --analyze [options]
+        gua-qa run [<id> | --profile <id>] [--config <file>] --analyze [options]
         gua-qa run --ui-project <path> --analyze [options]
           [--media images|video] [--events input,event,state,checkpoint [--before-seconds 5] [--after-seconds 60]]
           [--fps 1-10] [--audio] [--estimate | --allow-external-ai]

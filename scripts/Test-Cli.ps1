@@ -22,6 +22,40 @@ try {
     $schema = (& $Tool schema) -join [Environment]::NewLine
     if (($schema | ConvertFrom-Json).properties.schemaVersion.const -ne 1) { throw 'Invalid embedded schema' }
     if (!(Test-Json -Json (Get-Content -Raw $file) -Schema $schema)) { throw 'Example does not match the embedded schema' }
+    # Short forms must work from the installed package without prompting in CI.
+    $previousCi = $env:CI
+    Push-Location -LiteralPath $dir.CreateSubdirectory('short').FullName
+    try {
+        $env:CI = 'true'
+        $exe = Join-Path $config.productRoot $config.profiles.desktop.source.entryPoint
+        Check 0 @('init', $exe, '--game-arg', '--version')
+        Check 0 @('validate')
+        Check 0 @('run')
+        Check 0 @('profile', 'add', 'desktop', 'process')
+        Check 2 @('run')
+        Check 0 @('profile', 'default', 'desktop')
+        Check 0 @('run')
+        $summary = (& $Tool status) -join [Environment]::NewLine
+        if ($LASTEXITCODE -ne 0 -or $summary -notmatch '\* desktop' -or $summary -notmatch 'Last run\s+desktop\s+passed') {
+            throw "Unexpected status: $summary"
+        }
+        Check 0 @('run', 'smoke')
+        Check 0 @('profile', 'add', 'screen', 'visual', '--adapter', $exe, '--baseline', 'title',
+            '--environment', 'test', '--width', '640', '--height', '360')
+        Check 0 @('cloud', 'enable', 'screen', '--project', 'fixture', '--runner-id', 'runner')
+        Check 2 @('baseline', 'review')
+        if (!(Test-Json -Json (Get-Content -Raw gua-qa.json) -Schema $schema)) { throw 'Generated config schema mismatch' }
+        $generated = Get-Content -Raw gua-qa.json | ConvertFrom-Json
+        $generated.profiles.desktop.source.sha256 = '0' * 64
+        $generated | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath gua-qa.json
+        Check 3 @('run')
+        Check 2 @('profile', 'refresh')
+        Check 0 @('profile', 'refresh', '--reviewed-sha256', (Get-FileHash -LiteralPath $exe).Hash)
+        Check 0 @('run')
+    } finally {
+        $env:CI = $previousCi
+        Pop-Location
+    }
     $profile = $config.profiles.desktop
     $existing = $profile.source
     $git = @{ repository = $dir.FullName; trustedRef = 'refs/heads/main'; commitSha = 'a' * 40 }

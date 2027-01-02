@@ -11,7 +11,8 @@ using Gua.Reporting;
 namespace Gua.QA.Cli;
 
 internal sealed record Settings(int SchemaVersion, string ProductRoot, string StateDirectory,
-    Dictionary<string, Profile> Profiles, CloudSettings? Cloud = null, [property: JsonPropertyName("$schema")] string? Schema = null)
+    Dictionary<string, Profile> Profiles, CloudSettings? Cloud = null, [property: JsonPropertyName("$schema")] string? Schema = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? DefaultProfile = null)
 {
     internal static readonly JsonSerializerOptions Json = new()
     {
@@ -36,6 +37,8 @@ internal sealed record Settings(int SchemaVersion, string ProductRoot, string St
         if (!Path.IsPathFullyQualified(config.ProductRoot) || !Path.IsPathFullyQualified(config.StateDirectory))
             throw new InvalidDataException("productRoot and stateDirectory must be absolute.");
         if (config.Profiles.Count is < 1 or > 32) throw new InvalidDataException("Expected 1–32 profiles.");
+        if (config.DefaultProfile != null && !config.Profiles.ContainsKey(config.DefaultProfile))
+            throw new InvalidDataException("defaultProfile must name an existing profile.");
         if (config.Cloud is {} cloud)
         {
             _ = new RunnerEndpoint(cloud.Origin, cloud.Project);
@@ -49,6 +52,8 @@ internal sealed record Settings(int SchemaVersion, string ProductRoot, string St
         }
         return config with { ConfigurationPath = file.Name };
     }
+
+    internal string? EffectiveDefault => DefaultProfile ?? (Profiles.Count == 1 ? Profiles.Keys.Single() : null);
 
     internal static void CheckId(string value)
     {
@@ -179,8 +184,8 @@ internal sealed record Existing(string ProductPath, string EntryPoint, string Sh
         Settings.Hash(Sha256, 64);
         if (CommitSha != null) Settings.Hash(CommitSha, 40);
     }
-    internal override IProductProvider Bind(Settings settings, HttpClient http) =>
-        new ExistingProduct(new(ProductPath, EntryPoint, Sha256, CommitSha));
+    internal Product ToProduct() => new(ProductPath, EntryPoint, Sha256, CommitSha);
+    internal override IProductProvider Bind(Settings settings, HttpClient http) => new ExistingProduct(ToProduct());
 }
 
 internal sealed record Artifact(Uri Archive, string ArchiveSha256, string EntryPoint, string? CommitSha = null) : Source

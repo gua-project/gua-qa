@@ -14,7 +14,8 @@ public sealed class ProfileCommandTests : IDisposable
     public void Dispose() => root.Delete(true);
 
     private Task<int> Execute(bool init, params string[] args) =>
-        ProfileCommand.ExecuteAsync(init, ["--config", Config, .. args], CancellationToken.None);
+        ProfileCommand.ExecuteAsync(init ? "init" : "add", ["--config", Config, .. args], CancellationToken.None,
+            new CliPrompts(null, TextWriter.Null));
 
     [Fact]
     public async Task InitAndAddPreservePinnedSourceAndDevice()

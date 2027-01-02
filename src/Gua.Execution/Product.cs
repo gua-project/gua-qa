@@ -14,15 +14,23 @@ public sealed record Product(string ProductPath, string EntryPoint, string Sha25
     {
         if (CommitSha is not null && !Regex.IsMatch(CommitSha, @"\A[0-9a-fA-F]{40}\z"))
             throw new InvalidDataException("Invalid commit SHA.");
-        string product = Resolve(approvedRoot, ProductPath);
-        string entry = Resolve(approvedRoot, EntryPoint);
+        var product = await InspectAsync(approvedRoot, ProductPath, EntryPoint, token);
+        if (!product.Sha256.Equals(Sha256, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Product hash mismatch.");
+        return new VerifiedProduct(product.Path, product.EntryPoint, product.Sha256, CommitSha) { Sources = Sources };
+    }
+
+    // Configuration tools can inspect the same paths without granting permission to launch.
+    internal static async Task<(string Path, string EntryPoint, string Sha256)> InspectAsync(
+        string approvedRoot, string productPath, string entryPoint, CancellationToken token)
+    {
+        string product = Resolve(approvedRoot, productPath);
+        string entry = Resolve(approvedRoot, entryPoint);
         if (entry != product && !IsWithin(product, entry))
             throw new InvalidDataException("Entry point is outside the product.");
         await using var stream = File.OpenRead(entry);
         string digest = Convert.ToHexString(await SHA256.HashDataAsync(stream, token));
-        if (!digest.Equals(Sha256, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("Product hash mismatch.");
-        return new VerifiedProduct(product, entry, digest, CommitSha) { Sources = Sources };
+        return (product, entry, digest);
     }
 
     internal static bool IsWithin(string root, string path)

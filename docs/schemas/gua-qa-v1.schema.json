@@ -9,6 +9,11 @@
       "minLength": 1
     },
     "schemaVersion": { "const": 1 },
+    "defaultProfile": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,128}$",
+      "description": "An existing profile ID to use when no profile is specified."
+    },
     "productRoot": {
       "type": "string",
       "minLength": 1

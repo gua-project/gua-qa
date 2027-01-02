@@ -37,20 +37,51 @@ CLI がプロジェクトをビルドして UI テストを実行し、`result.j
 
 ### 自分のゲームで設定を作る（開発版）
 
-ビルド済みゲームの実行ファイルを指定します。対話端末では `gua-qa init` だけでパスを入力できます。次の例は、終了コードを確認する `smoke` と、用意した Visual アダプターを使う `desktop` を作成します。
+ビルド済みゲームの実行ファイルを用意し、信頼できる作業ディレクトリで次の2つを実行します。
 
 ```sh
-gua-qa init --game ./build/Game.exe
-gua-qa profile add --name desktop --type visual --adapter ./tools/Visual.exe
-gua-qa validate --config ./gua-qa.json
-gua-qa run --config ./gua-qa.json --profile desktop
+gua-qa init
+gua-qa run
 ```
 
-`init` は実行ファイルの親を `productRoot` に設定し、SHA-256 と端末 GUID を自動で設定します。既存の端末には `--device-id <GUID>` を指定できます。既定の設定ファイルは作業ディレクトリの `gua-qa.json`、結果の保存先は設定ファイルの隣の `artifacts/gua-qa` です。両コマンドとも `--config <ファイル>` で変更先を選べます。既存ファイルの初期化と同名プロファイルの追加は拒否されます。
+`init` は対話端末でゲームのパス、テストの種類、必要なアダプターやテスト DLL、プロファイル名を尋ねます。Visual では基準画像名を1つ入力すると単画面、`title,settings-open,pause-menu` のように入力すると複数画面の比較を設定できます。基準画像をアダプターで管理する場合は空欄にします。
 
-`profile add` は元のソース（固定したハッシュを含む）、端末、ゲーム引数を引き継ぎ、出力をローカルに設定します。既存プロファイルが複数なら `--from smoke` のように指定します。ゲームを更新した場合は、新しいビルドを確認してハッシュを更新してください。
+`init` はゲームの親ディレクトリを `productRoot` に設定し、実行ファイルの SHA-256 を計算して端末 GUID を生成します。既存の端末には `--device-id <GUID>` を指定できます。新しい設定は作業ディレクトリの `gua-qa.json` に、結果は設定ファイルの隣の `artifacts/gua-qa` 以下に保存されます。既存ファイルの初期化と同名プロファイルの追加はできません。
 
-最初から Visual だけを使う場合は `gua-qa init --game ./build/Game.exe --name desktop --type visual --adapter ./tools/Visual.exe` を実行します。UI は `--type ui --assembly ./tests/Game.Tests.dll` または `--type ui --adapter <実行ファイル>`、Playtest は `--type playtest --adapter <実行ファイル>` を使います。ゲーム引数は初期化時に `--game-arg`、アダプター引数は `--adapter-arg` を必要な回数だけ指定します。対話端末では省略したパスを尋ねます。自動実行ではパスを明示してください。
+### よく使うコマンド（開発版）
+
+以下は最初に `smoke` でゲームの終了コードを確認し、次に Visual 用の `desktop` を既定にする例です。パス、基準画像名、環境、寸法はゲームとアダプターに合わせてください。
+
+```sh
+gua-qa init ./build/Game.exe
+gua-qa run
+gua-qa profile add desktop visual --adapter ./tools/Visual.exe --baseline title --environment windows-gl --width 1280 --height 720
+gua-qa profile default desktop
+gua-qa validate
+gua-qa run
+gua-qa status
+```
+
+| 目的 | 短縮形 | 既存の指定方法 |
+| --- | --- | --- |
+| ゲームを指定して初期化 | `gua-qa init ./Game.exe` | `gua-qa init --game ./Game.exe` |
+| プロファイル追加 | `gua-qa profile add desktop visual` | `gua-qa profile add --name desktop --type visual` |
+| プロファイルを指定して実行 | `gua-qa run desktop` | `gua-qa run --config ./gua-qa.json --profile desktop` |
+| 設定検証 | `gua-qa validate` | `gua-qa validate --config ./gua-qa.json` |
+| UI テストプロジェクトを実行 | `gua-qa run ./tests` | `gua-qa run --ui-project ./tests` |
+| 接続設定済みの Cloud 出力を有効化 | `gua-qa cloud enable desktop` | `gua-qa cloud enable --profile desktop` |
+
+- `run` は明示した ID、設定の `defaultProfile`、唯一のプロファイルの順で選びます。既定を解除するには `gua-qa profile default --clear` を実行します。候補が複数残れば端末で選択します。CI や入力のリダイレクト時は、曖昧な指定を終了コード 2 で拒否します。
+- `run tests` はプロファイル名です。UI テストのディレクトリには `./tests` のようにパスを指定します。`.csproj` ファイルも指定できます。プロジェクトを直接実行するときは設定ファイルを使いません。
+- これらの設定操作とプロファイル実行では `--config <ファイル>` を指定できます。自動参照するのは現在のディレクトリだけです。`listen` や成果物の送信には従来どおり設定ファイルを明示します。
+- `profile add` はコピー元のソース（固定したハッシュを含む）、端末、ゲーム引数を引き継ぎ、出力をローカルにします。コピー元は `--from smoke` で指定できます。省略時は `run` と同じ選択規則です。
+- 最初から Visual を使う場合は `gua-qa init ./Game.exe --name desktop --type visual --adapter ./Visual.exe` に比較条件を追加します。UI は `--type ui --assembly ./tests/Game.Tests.dll` または `--type ui --adapter <実行ファイル>`、Playtest は `--type playtest --adapter <実行ファイル>` を使います。ゲーム引数は初期化時に `--game-arg`、アダプター引数は `--adapter-arg` を必要な回数だけ指定します。
+
+### ビルド更新と状態確認（開発版）
+
+`gua-qa status` は既定のプロファイル、出力先、実行ファイルのハッシュ、必要なファイルの有無、端末予約、直近の完了結果を確認します。`Ready` はローカルでの事前確認を通過した状態です。ゲームは起動せず、Cloud にも接続しません。設定がない場合も `artifacts/gua-qa` の直近の結果を表示します。登録済みの iOS ランタイムへの接続を確認する場合だけ、macOS で `gua-qa status --check-devices` を使います。認証にキーチェーンを使います。
+
+再ビルドでハッシュが変わった場合は、ビルドの出所を確認し、`gua-qa profile refresh` または `gua-qa profile refresh desktop` を実行します。新旧の SHA-256 を確認し、`y` を入力すると選択した `existing` プロファイルのハッシュだけを更新します。同じゲームを使う別のプロファイルや `commitSha` は変更しません。自動化では確認済みの新しい値を `--reviewed-sha256 <SHA-256>` で指定します。`run` はハッシュを自動更新しません。
 
 ### 設定ファイルの管理
 
@@ -239,6 +270,22 @@ gua-qa artifacts retry --config ./gua-qa.json --run <runId> --playtest-approval 
 }
 ```
 
+### 画像を見て承認する（開発版）
+
+```sh
+gua-qa run desktop
+gua-qa baseline review desktop
+gua-qa run desktop
+```
+
+初回は基準画像がないため、撮影後に終了コード 1 になります。`baseline review` は対象プロファイルで直近に完了した Visual Run の実測画像を表示します。対象が1件なら `desktop` を省略できます。複数画面の場合は一覧から1件選びます。特定の画像は `gua-qa baseline review desktop --run <Run ID> --checkpoint settings-open` で指定します。
+
+一時的なローカル HTML をブラウザーで開きます。画像をクリックして原寸を確認し、基準として採用する場合だけ6桁の確認コードを端末に入力します。Enter だけなら中止します。`--no-open` を付けるとプレビューのパスだけを表示します。CLI は画像のハッシュと寸法を照合し、確認中に画像や設定が変わった場合は保存しません。承認先はローカルのみで、Cloud への送信はありません。プロファイルの `sha256` 固定がある場合はその値が引き続き優先されます。
+
+単画面では、アダプターが成果物として登録した `actual.png` と、比較名・環境を照合できる `comparison.json` が必要です。CI では次の明示的な承認方法を使います。
+
+### 確認済みハッシュを指定して承認する
+
 1. プロファイルを準備し、`gua-qa run --config ./gua-qa.json --profile desktop` で実行します。基準画像が欠けている場合もアダプターを起動して比較用の画像を採取し、Run を失敗として記録します。
 2. 出力された `actual.png` を開き、期待する画面と寸法であることを確認します。次のコマンドで、その画像をプロファイルのキーに対して承認します。CLI は指定した SHA-256 と PNG ヘッダーの寸法を照合します。
 3. 同じプロファイルを再実行します。承認した画像は `stateDirectory/baselines/` に版ごとに保存されます。各 Run は専用のコピーを使い、共通レポートの `approved-baseline` に使用した版の SHA-256 が残ります。
@@ -266,7 +313,7 @@ gua-qa baseline approve --config ./gua-qa.json --profile desktop --png $png --re
 }
 ```
 
-自作ゲームでは、上記の Visual プロファイル作成コマンドに次のオプションを追加します。チェックポイント ID と順序はアダプターに合わせてください。
+自作ゲームでは、Visual プロファイルの作成時に単画面用の `--baseline` を省き、次のオプションを指定します。チェックポイント ID と順序はアダプターに合わせてください。
 
 ```text
 --environment windows-gl --width 640 --height 360 --checkpoints title,settings-open,pause-menu
@@ -282,7 +329,7 @@ $config = ./examples/SettingsVisual/New-Profile.ps1 -Directory ./settings-demo -
 gua-qa run --config $config --profile desktop
 ```
 
-初回の終了コードは 1 です。表示された `result.json` と同じディレクトリの `envelope.json` に、3件の `visualCheckpoints` が順番に残ります。それぞれの理由が `baseline_missing` であることを確認し、次の手順で画像を1件ずつ承認します。
+初回の終了コードは 1 です。表示された `result.json` と同じディレクトリの `envelope.json` に、3件の `visualCheckpoints` が順番に残ります。それぞれの理由が `baseline_missing` であることを確認します。開発版では `gua-qa baseline review --config $config` を3回実行し、各画面を1件ずつ承認できます。確認済みハッシュを指定する場合は次の手順を使います。
 
 ```powershell
 $run = Get-Content -Raw '<path-to-envelope.json>' | ConvertFrom-Json

@@ -10,19 +10,12 @@ internal static class CloudEnable
     {
         try
         {
-            var options = new Dictionary<string, string>();
-            for (int i = 0; i < args.Length; i += 2)
-            {
-                if (args[i] is not ("--profile" or "--ui-project" or "--config" or "--origin" or "--project" or "--runner-id")
-                    || i + 1 == args.Length || string.IsNullOrWhiteSpace(args[i + 1])
-                    || args[i + 1].StartsWith("--") || !options.TryAdd(args[i], args[i + 1]))
-                    throw new InvalidDataException("Invalid cloud enable options. See gua-qa --help.");
-            }
-            string? uiProject = options.GetValueOrDefault("--ui-project");
-            string? profile = options.GetValueOrDefault("--profile");
+            var options = CliOptions.Parse(args, ["--profile"], ["--profile", "--ui-project", "--origin", "--project", "--runner-id"]);
+            string? uiProject = options.Take("--ui-project");
+            string? profile = options.Take("--profile");
             if ((uiProject == null) == (profile == null))
                 throw new InvalidDataException("Specify either --ui-project or --profile.");
-            string path = Path.GetFullPath(options.GetValueOrDefault("--config", "gua-qa.json"));
+            string path = options.ConfigPath();
             using var editLock = ConfigEdit.Lock(path);
             JsonObject document;
             if (uiProject != null)
@@ -35,8 +28,7 @@ internal static class CloudEnable
             }
             else
             {
-                _ = Settings.Read(path);
-                document = JsonNode.Parse(await File.ReadAllTextAsync(path, token))!.AsObject();
+                document = ConfigEdit.Read(path).Document;
             }
 
             if (document["profiles"]?[profile!] is not JsonObject target ||
@@ -45,7 +37,7 @@ internal static class CloudEnable
 
             var cloud = document["cloud"] as JsonObject ?? new JsonObject();
             foreach (var (option, key) in new[] { ("--origin", "origin"), ("--project", "project"), ("--runner-id", "runnerId") })
-                if (options.TryGetValue(option, out var value)) cloud[key] = value;
+                if (options.Take(option) is { } value) cloud[key] = value;
             if (cloud["project"] == null || cloud["runnerId"] == null)
                 throw new InvalidDataException("Specify --project and --runner-id for the initial Cloud configuration.");
             document["cloud"] = cloud;
