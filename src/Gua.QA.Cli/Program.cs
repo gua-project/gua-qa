@@ -16,6 +16,9 @@ internal static class Program
         gua-qa cloud-auth register --origin <https-origin> --project <project> --name <name>
         gua-qa cloud-auth store [--origin <https-origin>] --project <project>
         gua-qa cloud enable (--profile <id> | --ui-project <path>) [--project <project>] [--runner-id <id>] [--origin <https-origin>] [--config <file>]
+        gua-qa init [--game <file>] [--name <id>] [--type <type>] [--config <file>]
+        gua-qa profile add --name <id> --type <type> [--from <id>] [--config <file>]
+        gua-qa profile --help
         gua-qa schema
         gua-qa validate --config <gua-qa.json>
         gua-qa run --ui-project <project-directory-or-csproj>
@@ -55,6 +58,9 @@ internal static class Program
             catch (InvalidDataException) { Console.Error.WriteLine(AnalyzeCommand.Usage); return 2; }
             args = args[..index];
         }
+        if (args is ["init", ..]) return await ProfileCommand.ExecuteAsync(true, args[1..], stop.Token);
+        if (args is ["profile", "add", ..]) return await ProfileCommand.ExecuteAsync(false, args[2..], stop.Token);
+        if (args is ["profile", "--help"]) { Console.WriteLine(ProfileCommand.Usage); return 0; }
         if (args is ["schema"])
         {
             using var schema = typeof(Program).Assembly.GetManifestResourceStream("gua-qa-v1.schema.json")!;

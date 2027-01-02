@@ -1,18 +1,11 @@
 using System.ComponentModel;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Text.Json.Serialization;
 
 namespace Gua.QA.Cli;
 
 internal static class CloudEnable
 {
-    private static readonly JsonSerializerOptions OutputJson = new(Settings.Json)
-    {
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-        WriteIndented = true
-    };
-
     internal static async Task<int> ExecuteAsync(string[] args, CancellationToken token)
     {
         try
@@ -30,15 +23,14 @@ internal static class CloudEnable
             if ((uiProject == null) == (profile == null))
                 throw new InvalidDataException("Specify either --ui-project or --profile.");
             string path = Path.GetFullPath(options.GetValueOrDefault("--config", "gua-qa.json"));
-            using var editLock = new FileStream(path + ".lock", FileMode.CreateNew, FileAccess.Write,
-                FileShare.None, 1, FileOptions.DeleteOnClose);
+            using var editLock = ConfigEdit.Lock(path);
             JsonObject document;
             if (uiProject != null)
             {
                 if (File.Exists(path))
                     throw new InvalidDataException("Config already exists. Use --profile to update it.");
                 var local = await LocalUiProject.BuildAsync(uiProject, token);
-                document = JsonSerializer.SerializeToNode(local, OutputJson)!.AsObject();
+                document = JsonSerializer.SerializeToNode(local, ConfigEdit.OutputJson)!.AsObject();
                 profile = "desktop";
             }
             else
@@ -59,17 +51,8 @@ internal static class CloudEnable
             document["cloud"] = cloud;
             target["output"] = "cloud";
 
-            string stage = Path.Combine(Path.GetDirectoryName(path)!, Path.GetRandomFileName());
-            try
-            {
-                await using (var file = new FileStream(stage, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                    await JsonSerializer.SerializeAsync(file, document, OutputJson, token);
-                var saved = Settings.Read(stage);
-                token.ThrowIfCancellationRequested();
-                File.Move(stage, path, overwrite: uiProject == null);
-                Console.WriteLine($"Cloud output enabled for {profile} at {saved.Cloud!.Origin} ({path}).");
-            }
-            finally { File.Delete(stage); }
+            var saved = await ConfigEdit.SaveAsync(document, path, uiProject == null, token);
+            Console.WriteLine($"Cloud output enabled for {profile} at {saved.Cloud!.Origin} ({path}).");
             return 0;
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { return 4; }

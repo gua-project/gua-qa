@@ -35,6 +35,25 @@ The CLI builds the project, runs the UI tests and prints the path to `result.jso
 
 ## Profiles
 
+### Create profiles for your game (development build)
+
+Use a built game executable. In a terminal, run `gua-qa init` to enter its path interactively. This example creates a process exit code check called `smoke` and a `desktop` profile that runs your Visual adapter.
+
+```sh
+gua-qa init --game ./build/Game.exe
+gua-qa profile add --name desktop --type visual --adapter ./tools/Visual.exe
+gua-qa validate --config ./gua-qa.json
+gua-qa run --config ./gua-qa.json --profile desktop
+```
+
+`init` sets the executable's parent as `productRoot`, calculates SHA-256 and generates a device GUID. Use `--device-id <GUID>` for an existing device. Both commands default to `gua-qa.json` in the working directory and accept `--config <file>`. Results go under `artifacts/gua-qa` beside the configuration file. Initialization refuses an existing file and additions refuse duplicate names.
+
+`profile add` reuses the source (including the pinned hash), device and game arguments and selects local output. With multiple profiles, select one with `--from smoke`. After rebuilding the game, review the build and update the hash.
+
+For Visual alone, run `gua-qa init --game ./build/Game.exe --name desktop --type visual --adapter ./tools/Visual.exe`. For UI use `--type ui --assembly ./tests/Game.Tests.dll` or `--type ui --adapter <executable>`. For Playtest use `--type playtest --adapter <executable>`. Repeat `--game-arg` during initialization and `--adapter-arg` for adapter arguments. A terminal prompts for missing paths. Supply paths explicitly in automation.
+
+### Manage the configuration file
+
 The runner administrator manages the configuration locally. Store the file used by `listen` outside the game checkout in an administrator-controlled directory. It defines the tools, adapters and allowed roots. Keep secrets out of it.
 
 Run `gua-qa validate --config ./gua-qa.json` to check the structure and combinations of settings. QA verifies files, hashes, credentials and devices at runtime. Use `gua-qa schema` to print the schema for the installed version.
@@ -259,6 +278,14 @@ Define a shared environment, resolution and ordered checkpoints under `test.scen
   "checkpoints": [{"id":"title"}, {"id":"settings-open"}, {"id":"pause-menu"}]
 }
 ```
+
+For your game, append these options to the Visual profile creation command above. Match the IDs and order to your adapter.
+
+```text
+--environment windows-gl --width 640 --height 360 --checkpoints title,settings-open,pause-menu
+```
+
+The following `New-Profile.ps1` is specific to the SettingsVisual sample. It also copies the game and imports it into Godot.
 
 Install the .NET 10 SDK, PowerShell 7, Godot 4.7 with desktop rendering and the [Gua 1.5.0 Godot add-on](https://github.com/gua-project/gua/releases/tag/gua-v1.5.0). Extract `gua-godot-addon-v1.5.0.zip` and adjust the paths below. On Windows use the main Godot executable because `_console.exe` launches a separate process.
 

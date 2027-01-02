@@ -35,6 +35,25 @@ CLI がプロジェクトをビルドして UI テストを実行し、`result.j
 
 ## プロファイル
 
+### 自分のゲームで設定を作る（開発版）
+
+ビルド済みゲームの実行ファイルを指定します。対話端末では `gua-qa init` だけでパスを入力できます。次の例は、終了コードを確認する `smoke` と、用意した Visual アダプターを使う `desktop` を作成します。
+
+```sh
+gua-qa init --game ./build/Game.exe
+gua-qa profile add --name desktop --type visual --adapter ./tools/Visual.exe
+gua-qa validate --config ./gua-qa.json
+gua-qa run --config ./gua-qa.json --profile desktop
+```
+
+`init` は実行ファイルの親を `productRoot` に設定し、SHA-256 と端末 GUID を自動で設定します。既存の端末には `--device-id <GUID>` を指定できます。既定の設定ファイルは作業ディレクトリの `gua-qa.json`、結果の保存先は設定ファイルの隣の `artifacts/gua-qa` です。両コマンドとも `--config <ファイル>` で変更先を選べます。既存ファイルの初期化と同名プロファイルの追加は拒否されます。
+
+`profile add` は元のソース（固定したハッシュを含む）、端末、ゲーム引数を引き継ぎ、出力をローカルに設定します。既存プロファイルが複数なら `--from smoke` のように指定します。ゲームを更新した場合は、新しいビルドを確認してハッシュを更新してください。
+
+最初から Visual だけを使う場合は `gua-qa init --game ./build/Game.exe --name desktop --type visual --adapter ./tools/Visual.exe` を実行します。UI は `--type ui --assembly ./tests/Game.Tests.dll` または `--type ui --adapter <実行ファイル>`、Playtest は `--type playtest --adapter <実行ファイル>` を使います。ゲーム引数は初期化時に `--game-arg`、アダプター引数は `--adapter-arg` を必要な回数だけ指定します。対話端末では省略したパスを尋ねます。自動実行ではパスを明示してください。
+
+### 設定ファイルの管理
+
 設定ファイルは Runner 管理者がローカルで管理します。`listen` に渡すファイルは、ゲームのチェックアウト先とは別の、管理者が書き込める場所に置いてください。このファイルで実行ツール、アダプター、許可するルートディレクトリを指定します。秘密情報を記載する必要はありません。
 
 `gua-qa validate --config ./gua-qa.json` は設定の形式と組み合わせを検査します。実ファイル・ハッシュ・資格情報・端末の照合は実行時に行います。`gua-qa schema` でインストール済みバージョンのスキーマを取得できます。
@@ -246,6 +265,14 @@ gua-qa baseline approve --config ./gua-qa.json --profile desktop --png $png --re
   "checkpoints": [{"id":"title"}, {"id":"settings-open"}, {"id":"pause-menu"}]
 }
 ```
+
+自作ゲームでは、上記の Visual プロファイル作成コマンドに次のオプションを追加します。チェックポイント ID と順序はアダプターに合わせてください。
+
+```text
+--environment windows-gl --width 640 --height 360 --checkpoints title,settings-open,pause-menu
+```
+
+以下の `New-Profile.ps1` は SettingsVisual サンプル専用です。ゲームのコピーと Godot のインポートも行います。
 
 .NET 10 SDK、PowerShell 7、デスクトップ描画が可能な Godot 4.7 と [Gua 1.5.0 の Godot アドオン](https://github.com/gua-project/gua/releases/tag/gua-v1.5.0) を用意してください。`gua-godot-addon-v1.5.0.zip` を展開し、次の例のパスを手元のものに置き換えます。Windows では Godot 本体の exe を指定します（`_console.exe` は別プロセスを起動するため使えません）。
 
