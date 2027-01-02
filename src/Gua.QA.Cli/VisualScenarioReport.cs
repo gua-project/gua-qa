@@ -137,9 +137,19 @@ internal static class VisualScenarioReport
         var envelope = JsonSerializer.Deserialize<ReportEnvelope>(stream, EnvelopeJson);
         if (envelope?.RunId != runId || envelope.Environment?.ProfileId != profileId || envelope.TestType != "visual")
             throw new InvalidDataException("Run does not match the visual profile.");
+        var (key, image) = ReviewTarget(envelope, scenario, checkpoint);
+        if (!image.Sha256.Equals(digest, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Expected the reviewed actual image of this checkpoint.");
+        using var input = report.OpenArtifact(image.Path);
+        return new LocalBaselines(settings.StateDirectory, key, settings.Cloud).Approve(input, digest);
+    }
+
+    internal static (VisualBaseline Key, ArtifactReference Image) ReviewTarget(ReportEnvelope envelope,
+        VisualScenario scenario, string checkpoint)
+    {
         var point = scenario.Checkpoints.FirstOrDefault(p => p.Id == checkpoint);
-        var result = envelope.VisualCheckpoints?.FirstOrDefault(p => p.Id == checkpoint);
-        if (point == null || result == null) throw new InvalidDataException("Unknown Visual checkpoint.");
+        if (point == null || envelope.VisualCheckpoints?.Where(p => p?.Id == checkpoint).Take(2).ToArray() is not [var result])
+            throw new InvalidDataException("Unknown or duplicate Visual checkpoint.");
         var key = scenario.Baseline(point);
         if (result.BaselineBranch != scenario.BaselineBranch || result.Environment != scenario.Environment ||
             result.Width != key.Width || result.Height != key.Height ||
@@ -147,13 +157,12 @@ internal static class VisualScenarioReport
             (component.BaselineName != key.Name || component.Crop == null || component.Failure != null ||
                 component.FrameWidth != scenario.Width || component.FrameHeight != scenario.Height))
             throw new InvalidDataException("Checkpoint baseline key does not match the reviewed Run.");
-        var actual = result.Artifacts.Where(a => a.Kind == "image" && a.RunId == runId &&
+        var actual = result.Artifacts.Where(a => a is { Kind: "image", Path: not null } && a.RunId == envelope.RunId &&
             a.Path.StartsWith($"visual/check-{checkpoint}/", StringComparison.Ordinal) &&
             Path.GetFileName(a.Path) == "actual.png").ToArray();
         if (actual is not [var image] || !envelope.Artifacts.Contains(image) ||
-            !image.Sha256.Equals(digest, StringComparison.OrdinalIgnoreCase))
+            result.Images != null && result.Images.Actual != image)
             throw new InvalidDataException("Expected the reviewed actual image of this checkpoint.");
-        using var input = report.OpenArtifact(image.Path);
-        return new LocalBaselines(settings.StateDirectory, key, settings.Cloud).Approve(input, digest);
+        return (key, image);
     }
 }

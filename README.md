@@ -44,7 +44,17 @@ gua-qa run --ui-project ./examples/Gua.UiTests
 
 The CLI builds the project in Release mode. The test creates its own UI, presses a button and checks that the display changes. Each run gets a directory under `artifacts/gua-qa/runs/<runId>/`. Open `ui.trx` next to the printed `result.json` path for individual results. Repeat the command to run the test again.
 
-To launch your own game or publish results, configure the game, device and tests in `gua-qa.json`. See [profiles and examples](https://github.com/gua-project/gua-qa/blob/main/docs/cli.md#profiles).
+### Try your own game (development build)
+
+In a trusted working directory, follow the prompts to select a built game and test type.
+
+```sh
+gua-qa init
+gua-qa run
+gua-qa status
+```
+
+The CLI saves settings in `gua-qa.json`. Next time, just run `gua-qa run`. With multiple profiles, select a default with a command such as `gua-qa profile default desktop`. See [profiles and examples](https://github.com/gua-project/gua-qa/blob/main/docs/cli.md#profiles).
 
 **Keep `gua-qa.json` out of Git.** It contains runner-specific device IDs and absolute paths to test assemblies and working directories. Add it to your game's `.gitignore`. Share a `gua-qa.example.json` with placeholder paths and IDs instead.
 

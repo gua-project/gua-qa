@@ -116,7 +116,7 @@ internal sealed class LocalBaselines(string stateDirectory, VisualBaseline basel
         return ReadVerified(file, digest);
     }
 
-    private byte[] ReadVerified(Stream file, string digest)
+    internal byte[] ReadVerified(Stream file, string digest)
     {
         if (file.Length is < 45 or > 67108864) throw new InvalidDataException("Invalid baseline PNG size.");
         byte[] bytes = new byte[(int)file.Length];

@@ -13,14 +13,22 @@ namespace Gua.QA.Cli;
 internal static class Program
 {
     private const string Usage = """
+        gua-qa init [<game>] [--name <id>] [--type <type>] [--config <file>]
+        gua-qa profile add <id> <type> [--from <id>] [--config <file>]
+        gua-qa profile default <id> [--config <file>]
+        gua-qa profile refresh [<id>] [--reviewed-sha256 <digest>] [--config <file>]
+        gua-qa profile --help
+        gua-qa validate [--config <file>]
+        gua-qa status [--config <file>] [--check-devices]
+        gua-qa run [<id> | --profile <id>] [--config <file>] [--analyze [--allow-external-ai]]
+        gua-qa run ./path/to/ui-project
+        gua-qa run --ui-project <project-directory-or-csproj>
+        gua-qa baseline review [<id>] [--run <id>] [--checkpoint <id>] [--config <file>] [--no-open]
+        Config defaults to ./gua-qa.json. Run uses the default or sole profile when the ID is omitted.
         gua-qa cloud-auth register --origin <https-origin> --project <project> --name <name>
         gua-qa cloud-auth store [--origin <https-origin>] --project <project>
-        gua-qa cloud enable (--profile <id> | --ui-project <path>) [--project <project>] [--runner-id <id>] [--origin <https-origin>] [--config <file>]
+        gua-qa cloud enable (<id> | --profile <id> | --ui-project <path>) [--project <project>] [--runner-id <id>] [--origin <https-origin>] [--config <file>]
         gua-qa schema
-        gua-qa validate --config <gua-qa.json>
-        gua-qa run --ui-project <project-directory-or-csproj>
-        gua-qa run --config <gua-qa.json> --profile <id>
-        gua-qa run --config <gua-qa.json> --profile <id> --analyze [--allow-external-ai]
         gua-qa analyze --run <id> [--compare <id>] [--config <file>] [--allow-external-ai]
         gua-qa analyze --help
         gua-qa playtest import|preview|send|retry ...
@@ -48,6 +56,19 @@ internal static class Program
         if (string.IsNullOrWhiteSpace(analysisKey)) analysisKey = null;
         if (args is ["analyze", ..]) return await AnalyzeCommand.ExecuteAsync(args[1..], analysisKey, stop.Token);
         if (args is ["playtest", ..]) return await PlaytestCommand.ExecuteAsync(args[1..], stop.Token);
+        if (args is ["run", "--help" or "-h"])
+        {
+            Console.WriteLine("""
+                gua-qa run [<id> | --profile <id>] [--config <file>] [--analyze [options]]
+                gua-qa run ./path/to/ui-project
+                gua-qa run --ui-project <project-directory-or-csproj>
+                Without an ID, run uses the default or sole profile in ./gua-qa.json.
+                With multiple profiles, choose one in a terminal or set 'gua-qa profile default <id>'.
+                Prefix UI project directories with ./ to distinguish them from profile IDs.
+                See 'gua-qa analyze --help' for optional analysis.
+                """);
+            return 0;
+        }
         AnalyzeCommand? afterRun = null;
         if (args is ["run", ..] && Array.IndexOf(args, "--analyze") is > 0 and var index)
         {
@@ -55,6 +76,13 @@ internal static class Program
             catch (InvalidDataException) { Console.Error.WriteLine(AnalyzeCommand.Usage); return 2; }
             args = args[..index];
         }
+        if (args is ["init", ..]) return await ProfileCommand.ExecuteAsync("init", args[1..], stop.Token);
+        if (args is ["profile", "add" or "default" or "refresh", ..])
+            return await ProfileCommand.ExecuteAsync(args[1], args[2..], stop.Token);
+        if (args is ["profile", "--help" or "-h"]) { Console.WriteLine(ProfileCommand.Usage); return 0; }
+        if (args is ["baseline", "review", ..]) return await BaselineReviewCommand.ExecuteAsync(args[2..], stop.Token);
+        if (args is ["status", ..]) return await StatusCommand.ExecuteAsync(args[1..], stop.Token);
+        if (args is ["validate"]) args = ["validate", "--config", "gua-qa.json"];
         if (args is ["schema"])
         {
             using var schema = typeof(Program).Assembly.GetManifestResourceStream("gua-qa-v1.schema.json")!;
@@ -87,23 +115,31 @@ internal static class Program
             ["baseline", "approve", "--config", _, "--profile", _, "--run", _, "--checkpoint", _, "--reviewed-sha256", _] or
             ["baseline", "import", "--config", _, "--profile", _, "--png", _, "--approval", _, "--checkpoint", _] or
             ["baseline", "import", "--config", _, "--profile", _, "--png", _, "--approval", _];
-        bool uiProject = args is ["run", "--ui-project", _];
-        if (!runTransfer && !uiProject && !approveBaseline && !deviceCommand && !artifactCommand && args is not (["validate" or "listen", "--config", _] or ["run", "--config", _, "--profile", _]))
+        if (!runTransfer && !approveBaseline && !deviceCommand && !artifactCommand &&
+            args is not (["validate" or "listen", "--config", _] or ["run", ..]))
         {
             Console.Error.WriteLine(Usage);
             return 2;
         }
-        string? runProfile = args[0] == "run" ? (uiProject ? "desktop" : args[4]) : null;
+        RunOptions? run = null;
+        string? runProfile = null;
         Settings config;
         try
         {
-            config = uiProject ? await LocalUiProject.BuildAsync(args[2], stop.Token)
-                : Settings.Read(args[runTransfer || deviceCommand || artifactCommand || approveBaseline ? 3 : 2]);
-            if (runProfile != null && !config.Profiles.ContainsKey(runProfile)) throw new InvalidDataException("Unknown profile.");
+            if (args[0] == "run")
+            {
+                run = RunOptions.Parse(args[1..]);
+                if (run.Config != null && !File.Exists(run.Config))
+                    throw new InvalidDataException($"Configuration not found: {run.Config}. Use 'gua-qa init' or --config <file>.");
+                config = run.UiProject != null ? await LocalUiProject.BuildAsync(run.UiProject, stop.Token)
+                    : Settings.Read(run.Config!);
+                runProfile = await CliPrompts.ConsoleSession().SelectProfileAsync(config, run.Profile, stop.Token);
+            }
+            else config = Settings.Read(args[runTransfer || deviceCommand || artifactCommand || approveBaseline ? 3 : 2]);
             if ((args[0] == "listen" || artifactCommand || runTransfer) && config.Cloud == null) throw new InvalidDataException("Cloud settings required.");
         }
-        catch (OperationCanceledException) when (stop.IsCancellationRequested) { return 4; }
-        catch (Exception e) when (uiProject && e is (IOException or Win32Exception or UnauthorizedAccessException))
+        catch (OperationCanceledException) { return 4; }
+        catch (Exception e) when (run?.UiProject != null && e is (IOException or Win32Exception or UnauthorizedAccessException))
         {
             Console.Error.WriteLine(e.Message); return 3;
         }

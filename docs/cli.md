@@ -35,6 +35,56 @@ The CLI builds the project, runs the UI tests and prints the path to `result.jso
 
 ## Profiles
 
+### Create profiles for your game (development build)
+
+In a trusted working directory, have the built game executable ready and run these commands.
+
+```sh
+gua-qa init
+gua-qa run
+```
+
+In a terminal, `init` asks for your game, test type, any adapter or test DLL and the profile name. For Visual, enter one baseline name for a single screen or a comma-separated list such as `title,settings-open,pause-menu` for an ordered scenario. Leave it blank if your adapter manages comparisons.
+
+`init` sets the executable's parent as `productRoot`, calculates SHA-256 and generates a device GUID. Use `--device-id <GUID>` for an existing device. It creates `gua-qa.json` in the working directory. Results go under `artifacts/gua-qa` beside that file. Initialization refuses an existing file and additions refuse duplicate names.
+
+### Everyday commands (development build)
+
+This example checks the game's exit code with `smoke`, then makes a Visual profile called `desktop` the default. Adjust the paths, baseline name, environment and dimensions to match your game and adapter.
+
+```sh
+gua-qa init ./build/Game.exe
+gua-qa run
+gua-qa profile add desktop visual --adapter ./tools/Visual.exe --baseline title --environment windows-gl --width 1280 --height 720
+gua-qa profile default desktop
+gua-qa validate
+gua-qa run
+gua-qa status
+```
+
+| Task | Short form | Explicit form |
+| --- | --- | --- |
+| Initialize with a game | `gua-qa init ./Game.exe` | `gua-qa init --game ./Game.exe` |
+| Add a profile | `gua-qa profile add desktop visual` | `gua-qa profile add --name desktop --type visual` |
+| Run a profile | `gua-qa run desktop` | `gua-qa run --config ./gua-qa.json --profile desktop` |
+| Validate | `gua-qa validate` | `gua-qa validate --config ./gua-qa.json` |
+| Run a UI test project | `gua-qa run ./tests` | `gua-qa run --ui-project ./tests` |
+| Enable output to a configured Cloud project | `gua-qa cloud enable desktop` | `gua-qa cloud enable --profile desktop` |
+
+- `run` selects an explicit ID first, then `defaultProfile`, then the only profile. Use `gua-qa profile default --clear` to remove the default. If multiple choices remain, select one in a terminal. Ambiguous selections in CI or with redirected input exit with code 2.
+- `run tests` selects a profile. Write `./tests` for a UI project directory or specify a `.csproj` file. Direct project runs skip the configuration file.
+- Use `--config <file>` for a different configuration when managing or running profiles. Automatic lookup checks only the working directory. Continue to specify the configuration explicitly for `listen` and artifact transfers.
+- `profile add` inherits the source (including the pinned hash), device and game arguments and selects local output. Specify the source with `--from smoke` or use the same selection rules as `run`.
+- To start with Visual, append comparison settings to `gua-qa init ./Game.exe --name desktop --type visual --adapter ./Visual.exe`. For UI use `--type ui --assembly ./tests/Game.Tests.dll` or `--type ui --adapter <executable>`. For Playtest use `--type playtest --adapter <executable>`. Repeat `--game-arg` during initialization and `--adapter-arg` for adapter arguments.
+
+### Check status and refresh a build (development build)
+
+`gua-qa status` shows the default profile, output modes, local file and hash checks, device reservations and the latest completed result. `Ready` means the local checks passed. The command does not launch a game or connect to Cloud. Without a configuration it still checks `artifacts/gua-qa` for recent results. To also check registered iOS runtime connections, use `gua-qa status --check-devices` on macOS. This uses Keychain for authentication.
+
+After rebuilding, verify the build's origin and run `gua-qa profile refresh` or `gua-qa profile refresh desktop`. Review the old and new SHA-256 values and type `y` to update only the selected `existing` profile's hash. Other profiles sharing the executable and the `commitSha` field stay unchanged. In automation supply the reviewed new value with `--reviewed-sha256 <digest>`. A normal `run` never updates the hash.
+
+### Manage the configuration file
+
 The runner administrator manages the configuration locally. Store the file used by `listen` outside the game checkout in an administrator-controlled directory. It defines the tools, adapters and allowed roots. Keep secrets out of it.
 
 Run `gua-qa validate --config ./gua-qa.json` to check the structure and combinations of settings. QA verifies files, hashes, credentials and devices at runtime. Use `gua-qa schema` to print the schema for the installed version.
@@ -233,6 +283,22 @@ A `"type": "visual"` test can specify a `baseline`. QA selects the latest approv
 }
 ```
 
+### Review an image interactively (development build)
+
+```sh
+gua-qa run desktop
+gua-qa baseline review desktop
+gua-qa run desktop
+```
+
+With no baseline, the first run captures an image and exits with code 1. `baseline review` shows an actual image from the selected profile's latest completed Visual run. Omit `desktop` for a single eligible profile. Choose one checkpoint from the list for a scenario. To review a specific image use `gua-qa baseline review desktop --run <id> --checkpoint settings-open`.
+
+The CLI opens a temporary local HTML preview in your browser. Click the image to inspect it at full size. Enter the six-digit code in the terminal only if you approve the image. Press Enter alone to cancel. Use `--no-open` to print the preview path and open it yourself. QA checks the digest and dimensions and rejects changes to the image or configuration during review. Approval stays local and sends nothing to Cloud. An existing `sha256` pin still takes precedence.
+
+Single-screen adapters must register `actual.png` and a `comparison.json` identifying the name and environment. In CI use the explicit approval procedure below.
+
+### Approve with a reviewed digest
+
 1. Prepare a profile and run `gua-qa run --config ./gua-qa.json --profile desktop`. If the baseline is missing, QA still starts the adapter to capture the image and marks the run as failed.
 2. Open `actual.png` and check the screen and dimensions. Use the commands below with the reviewed file's path. QA checks the supplied digest and PNG header dimensions.
 3. Run the profile again. QA stores approved versions under `stateDirectory/baselines/` and copies the selected image into each run. The `approved-baseline` artifact records its SHA-256.
@@ -251,7 +317,16 @@ Pass `GUA_QA_BASELINE_DIRECTORY` as `ScreenshotOptions.BaselineDirectory`, `GUA_
 
 Prepare a desktop game build and a Visual adapter that navigates the game, waits for each screen and captures it. You can skip `New-Profile.ps1` for your own game.
 
-Save this example as `gua-qa.json`. If you already have a configuration, add the `desktop` entry under `profiles` and adjust its paths relative to your existing `productRoot`.
+In the development build, use these commands to compare three screens. Adjust the paths and capture settings to your game.
+
+```sh
+gua-qa init C:/Games/MyGame/MyGame.exe --name desktop --type visual --adapter C:/Tools/MyVisualAdapter.exe --environment windows-gl --width 640 --height 360 --checkpoints title,settings-open,pause-menu
+gua-qa run desktop
+```
+
+After the first run, use `gua-qa baseline review desktop` to review each image individually, then rerun the profile.
+
+For manual setup, save this example as `gua-qa.json`. If you already have a configuration, add the `desktop` entry under `profiles` and adjust its paths relative to your existing `productRoot`.
 
 ```json
 {
@@ -325,7 +400,7 @@ $config = ./examples/SettingsVisual/New-Profile.ps1 -Directory ./settings-demo -
 gua-qa run --config $config --profile desktop
 ```
 
-The first run exits with 1. Open `envelope.json` next to the printed `result.json` path. Check that all three ordered `visualCheckpoints` report `baseline_missing`. Review and approve each image individually.
+The first run exits with 1. Open `envelope.json` next to the printed `result.json` path. Check that all three ordered `visualCheckpoints` report `baseline_missing`. In a development build, run `gua-qa baseline review --config $config` three times to approve the screens individually. For explicit digest approval, follow the steps below.
 
 ```powershell
 $run = Get-Content -Raw '<path-to-envelope.json>' | ConvertFrom-Json

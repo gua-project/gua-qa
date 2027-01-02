@@ -23,5 +23,9 @@ try {
         $result = Get-Content -Raw $quickResults[0].FullName | ConvertFrom-Json
         if ($result.testType -ne 'ui' -or $result.exitCode -ne 0 -or
             !(Test-Path (Join-Path $quickResults[0].DirectoryName 'ui.trx'))) { throw 'Invalid UI project result' }
+        dotnet $cli run "$PSScriptRoot/../examples/Gua.UiTests"
+        if (@(Get-ChildItem artifacts/gua-qa/runs -Recurse -Filter result.json).Count -ne 2) {
+            throw 'The positional project path should run the UI project independently of gua-qa.json'
+        }
     } finally { Pop-Location }
 } finally { $dir.Delete($true) }

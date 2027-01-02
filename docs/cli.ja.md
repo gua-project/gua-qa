@@ -35,6 +35,56 @@ CLI がプロジェクトをビルドして UI テストを実行し、`result.j
 
 ## プロファイル
 
+### 自分のゲームで設定を作る（開発版）
+
+ビルド済みゲームの実行ファイルを用意し、信頼できる作業ディレクトリで次の2つを実行します。
+
+```sh
+gua-qa init
+gua-qa run
+```
+
+`init` は対話端末でゲームのパス、テストの種類、必要なアダプターやテスト DLL、プロファイル名を尋ねます。Visual では基準画像名を1つ入力すると単画面、`title,settings-open,pause-menu` のように入力すると複数画面の比較を設定できます。基準画像をアダプターで管理する場合は空欄にします。
+
+`init` はゲームの親ディレクトリを `productRoot` に設定し、実行ファイルの SHA-256 を計算して端末 GUID を生成します。既存の端末には `--device-id <GUID>` を指定できます。新しい設定は作業ディレクトリの `gua-qa.json` に、結果は設定ファイルの隣の `artifacts/gua-qa` 以下に保存されます。既存ファイルの初期化と同名プロファイルの追加はできません。
+
+### よく使うコマンド（開発版）
+
+以下は最初に `smoke` でゲームの終了コードを確認し、次に Visual 用の `desktop` を既定にする例です。パス、基準画像名、環境、寸法はゲームとアダプターに合わせてください。
+
+```sh
+gua-qa init ./build/Game.exe
+gua-qa run
+gua-qa profile add desktop visual --adapter ./tools/Visual.exe --baseline title --environment windows-gl --width 1280 --height 720
+gua-qa profile default desktop
+gua-qa validate
+gua-qa run
+gua-qa status
+```
+
+| 目的 | 短縮形 | 既存の指定方法 |
+| --- | --- | --- |
+| ゲームを指定して初期化 | `gua-qa init ./Game.exe` | `gua-qa init --game ./Game.exe` |
+| プロファイル追加 | `gua-qa profile add desktop visual` | `gua-qa profile add --name desktop --type visual` |
+| プロファイルを指定して実行 | `gua-qa run desktop` | `gua-qa run --config ./gua-qa.json --profile desktop` |
+| 設定検証 | `gua-qa validate` | `gua-qa validate --config ./gua-qa.json` |
+| UI テストプロジェクトを実行 | `gua-qa run ./tests` | `gua-qa run --ui-project ./tests` |
+| 接続設定済みの Cloud 出力を有効化 | `gua-qa cloud enable desktop` | `gua-qa cloud enable --profile desktop` |
+
+- `run` は明示した ID、設定の `defaultProfile`、唯一のプロファイルの順で選びます。既定を解除するには `gua-qa profile default --clear` を実行します。候補が複数残れば端末で選択します。CI や入力のリダイレクト時は、曖昧な指定を終了コード 2 で拒否します。
+- `run tests` はプロファイル名です。UI テストのディレクトリには `./tests` のようにパスを指定します。`.csproj` ファイルも指定できます。プロジェクトを直接実行するときは設定ファイルを使いません。
+- これらの設定操作とプロファイル実行では `--config <ファイル>` を指定できます。自動参照するのは現在のディレクトリだけです。`listen` や成果物の送信には従来どおり設定ファイルを明示します。
+- `profile add` はコピー元のソース（固定したハッシュを含む）、端末、ゲーム引数を引き継ぎ、出力をローカルにします。コピー元は `--from smoke` で指定できます。省略時は `run` と同じ選択規則です。
+- 最初から Visual を使う場合は `gua-qa init ./Game.exe --name desktop --type visual --adapter ./Visual.exe` に比較条件を追加します。UI は `--type ui --assembly ./tests/Game.Tests.dll` または `--type ui --adapter <実行ファイル>`、Playtest は `--type playtest --adapter <実行ファイル>` を使います。ゲーム引数は初期化時に `--game-arg`、アダプター引数は `--adapter-arg` を必要な回数だけ指定します。
+
+### ビルド更新と状態確認（開発版）
+
+`gua-qa status` は既定のプロファイル、出力先、実行ファイルのハッシュ、必要なファイルの有無、端末予約、直近の完了結果を確認します。`Ready` はローカルでの事前確認を通過した状態です。ゲームは起動せず、Cloud にも接続しません。設定がない場合も `artifacts/gua-qa` の直近の結果を表示します。登録済みの iOS ランタイムへの接続を確認する場合だけ、macOS で `gua-qa status --check-devices` を使います。認証にキーチェーンを使います。
+
+再ビルドでハッシュが変わった場合は、ビルドの出所を確認し、`gua-qa profile refresh` または `gua-qa profile refresh desktop` を実行します。新旧の SHA-256 を確認し、`y` を入力すると選択した `existing` プロファイルのハッシュだけを更新します。同じゲームを使う別のプロファイルや `commitSha` は変更しません。自動化では確認済みの新しい値を `--reviewed-sha256 <SHA-256>` で指定します。`run` はハッシュを自動更新しません。
+
+### 設定ファイルの管理
+
 設定ファイルは Runner 管理者がローカルで管理します。`listen` に渡すファイルは、ゲームのチェックアウト先とは別の、管理者が書き込める場所に置いてください。このファイルで実行ツール、アダプター、許可するルートディレクトリを指定します。秘密情報を記載する必要はありません。
 
 `gua-qa validate --config ./gua-qa.json` は設定の形式と組み合わせを検査します。実ファイル・ハッシュ・資格情報・端末の照合は実行時に行います。`gua-qa schema` でインストール済みバージョンのスキーマを取得できます。
@@ -220,6 +270,22 @@ gua-qa artifacts retry --config ./gua-qa.json --run <runId> --playtest-approval 
 }
 ```
 
+### 画像を見て承認する（開発版）
+
+```sh
+gua-qa run desktop
+gua-qa baseline review desktop
+gua-qa run desktop
+```
+
+初回は基準画像がないため、撮影後に終了コード 1 になります。`baseline review` は対象プロファイルで直近に完了した Visual Run の実測画像を表示します。対象が1件なら `desktop` を省略できます。複数画面の場合は一覧から1件選びます。特定の画像は `gua-qa baseline review desktop --run <Run ID> --checkpoint settings-open` で指定します。
+
+一時的なローカル HTML をブラウザーで開きます。画像をクリックして原寸を確認し、基準として採用する場合だけ6桁の確認コードを端末に入力します。Enter だけなら中止します。`--no-open` を付けるとプレビューのパスだけを表示します。CLI は画像のハッシュと寸法を照合し、確認中に画像や設定が変わった場合は保存しません。承認先はローカルのみで、Cloud への送信はありません。プロファイルの `sha256` 固定がある場合はその値が引き続き優先されます。
+
+単画面では、アダプターが成果物として登録した `actual.png` と、比較名・環境を照合できる `comparison.json` が必要です。CI では次の明示的な承認方法を使います。
+
+### 確認済みハッシュを指定して承認する
+
 1. プロファイルを準備し、`gua-qa run --config ./gua-qa.json --profile desktop` で実行します。基準画像が欠けている場合もアダプターを起動して比較用の画像を採取し、Run を失敗として記録します。
 2. 出力された `actual.png` を開き、期待する画面と寸法であることを確認します。次のコマンドで、その画像をプロファイルのキーに対して承認します。CLI は指定した SHA-256 と PNG ヘッダーの寸法を照合します。
 3. 同じプロファイルを再実行します。承認した画像は `stateDirectory/baselines/` に版ごとに保存されます。各 Run は専用のコピーを使い、共通レポートの `approved-baseline` に使用した版の SHA-256 が残ります。
@@ -238,7 +304,16 @@ gua-qa baseline approve --config ./gua-qa.json --profile desktop --png $png --re
 
 ビルド済みのデスクトップゲームと、そのゲームを操作・撮影する Visual アダプターを用意します。画面遷移や撮影前の待機条件はアダプターに実装します。自作ゲームに `New-Profile.ps1` は不要です。
 
-次の例を `gua-qa.json` として保存します。既存の設定に追加する場合は、`profiles` に `desktop` の項目を追加し、既存の `productRoot` に合わせてパスを調整します。
+開発版では、次のコマンドで3画面の比較を設定できます。パスと撮影条件を自分のゲームに合わせてください。
+
+```sh
+gua-qa init C:/Games/MyGame/MyGame.exe --name desktop --type visual --adapter C:/Tools/MyVisualAdapter.exe --environment windows-gl --width 640 --height 360 --checkpoints title,settings-open,pause-menu
+gua-qa run desktop
+```
+
+初回は `gua-qa baseline review desktop` で各画像を確認・承認してから再実行します。
+
+手動で設定する場合は、次の例を `gua-qa.json` として保存します。既存の設定に追加する場合は、`profiles` に `desktop` の項目を追加し、既存の `productRoot` に合わせてパスを調整します。
 
 ```json
 {
@@ -312,7 +387,7 @@ $config = ./examples/SettingsVisual/New-Profile.ps1 -Directory ./settings-demo -
 gua-qa run --config $config --profile desktop
 ```
 
-初回の終了コードは 1 です。表示された `result.json` と同じディレクトリの `envelope.json` に、3件の `visualCheckpoints` が順番に残ります。それぞれの理由が `baseline_missing` であることを確認し、次の手順で画像を1件ずつ承認します。
+初回の終了コードは 1 です。表示された `result.json` と同じディレクトリの `envelope.json` に、3件の `visualCheckpoints` が順番に残ります。それぞれの理由が `baseline_missing` であることを確認します。開発版では `gua-qa baseline review --config $config` を3回実行し、各画面を1件ずつ承認できます。確認済みハッシュを指定する場合は次の手順を使います。
 
 ```powershell
 $run = Get-Content -Raw '<path-to-envelope.json>' | ConvertFrom-Json

@@ -44,7 +44,17 @@ gua-qa run --ui-project ./examples/Gua.UiTests
 
 CLI がプロジェクトを Release ビルドし、テスト内に作った UI のボタンを押して表示が変わることを確認します。結果は実行ごとに `artifacts/gua-qa/runs/<runId>/` に保存されます。表示された `result.json` と同じフォルダーの `ui.trx` で各テストの合否を確認できます。再実行も同じコマンドです。
 
-自分のゲームを起動する場合や Cloud に結果を送る場合は、ゲーム・端末・テストを指定した `gua-qa.json` を用意します。[設定と実行例](docs/cli.ja.md#プロファイル)
+### 自分のゲームを試す（開発版）
+
+信頼できる作業ディレクトリで、ビルド済みゲームのパスとテストの種類を対話形式で設定できます。
+
+```sh
+gua-qa init
+gua-qa run
+gua-qa status
+```
+
+設定は `gua-qa.json` に保存されます。次回は `gua-qa run` だけで実行できます。プロファイルを複数作ったら `gua-qa profile default desktop` のように既定の ID を選べます。[設定と実行例](docs/cli.ja.md#プロファイル)
 
 **`gua-qa.json` は Git にコミットしないでください。** テスト DLL や作業ディレクトリの絶対パス、端末 ID など、Runner ごとの情報を含みます。自分のゲームでも `.gitignore` に `gua-qa.json` を追加してください。チームで設定例を共有するときは、パスや ID をサンプル値に置き換えた `gua-qa.example.json` を使えます。
 
