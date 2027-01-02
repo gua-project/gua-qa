@@ -212,8 +212,9 @@ public sealed class ShortCommandTests : IDisposable
         Assert.Contains("* smoke", status);
         Assert.Contains("Build changed", status);
         Assert.Contains("Device reserved", status);
-        Assert.Contains("newer", status);
-        Assert.DoesNotContain("older", status);
-        Assert.Contains("passed", status);
+        var lastRun = Assert.Single(status.Split(Environment.NewLine), line =>
+            line.StartsWith("Last run", StringComparison.Ordinal));
+        Assert.EndsWith(" newer", lastRun);
+        Assert.Contains(" passed ", lastRun);
     }
 }
